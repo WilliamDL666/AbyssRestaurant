@@ -84,6 +84,9 @@ public:
 	bool bTutSawAquarium = false;
 	bool IsTutorial() const { return bTutorial; }
 	void StartTutorial();
+	// which lessons: 0 the whole loop, 1 fishing only, 2 kitchen only (picked on the title card)
+	int32 TutMode = 0;
+	void ChooseTutorial(int32 Mode);
 	void ToggleTutorial();     // [F1]: skip / replay
 	void TickTutorial(float Dt);
 	// title + up to three lines of text for the current step (English; translated when drawn)
@@ -136,7 +139,38 @@ public:
 	static constexpr int32 MaxUpgrade = 3;
 
 	void ShowToast(const FString& Msg, const FLinearColor& Color = FLinearColor::White, float Duration = 2.5f);
-	bool AddFish(EFishType Type, bool bPrime = false, bool bAlive = false);
+	// Size: 0 juvenile, 1 adult, 2 breeder. bCalm: the fish was calm when landed (survives a release)
+	bool AddFish(EFishType Type, bool bPrime = false, bool bAlive = false, uint8 Size = 1, bool bCalm = true);
+	// a toast that ordinary toasts cannot cover for a moment (warnings)
+	void ShowToastLocked(const FString& Msg, const FLinearColor& Color, float Duration);
+	float ToastLock = 0.f;
+
+	// --- sustainability: the ocean ledger. One reef that never resets for free:
+	// what is kept today sets how many fish swim there tomorrow, which guests come, and how the demo ends.
+	float Pop[AbyssData::NumFish] = { 100.f, 100.f, 100.f };        // stock of each species, %
+	float PopDawn[AbyssData::NumFish] = { 100.f, 100.f, 100.f };    // this morning
+	float PopCaught[AbyssData::NumFish] = { 100.f, 100.f, 100.f };  // after today's catch (for the summary)
+	float ReefHealth = 70.f, ReefDawn = 70.f;
+	int32 OceanCredit = 0, CreditToday = 0;
+	int32 DayKept[AbyssData::NumFish] = {};
+	int32 DayReleased[AbyssData::NumFish] = {};
+	int32 DayKeptBreeder[AbyssData::NumFish] = {};
+	int32 DayKeptYoung = 0, DayYoungReleased = 0, DayOverQuota = 0, DayClosedSpeared = 0;
+	bool bGoalMetToday = false;     // judged when the night ends
+	struct FPendingRelease { EFishType Type = EFishType::Yellowtail; uint8 Size = 1; bool bPrime = false; bool bCalm = true; bool bOver = false; float Cost = 0.f; float Time = 0.f; };
+	TArray<FPendingRelease> Pending;  // fish just landed alive that can still be let go [R]
+	static constexpr float ReleaseWindow = 6.f;
+	bool LedgerActive() const { return !bTutorial; }
+	bool IsClosed(int32 Fish) const { return Pop[Fish] < 20.f; }
+	int32 Quota(int32 Fish) const;          // suggested catch today: what can grow back overnight
+	float CatchCost(int32 Fish, uint8 Size) const;
+	float Recovery(int32 Fish) const;       // stock regained tonight
+	// today's ocean goal: its text, and whether it is met so far
+	bool OceanGoal(FString& Out) const;
+	bool ReleaseLast();
+	void RefreshFishPopulation();
+	void CloseOceanDay();
+	static const TCHAR* SizeName(uint8 Size);
 	// takes one fish out of the fridge; returns true when it was a prime one
 	bool TakeFish(int32 Fish, bool bWantPrime = true);
 	int32 CargoCount() const;

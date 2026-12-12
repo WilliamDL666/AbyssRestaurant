@@ -164,7 +164,27 @@ void ADiverPawn::OnConstruction(const FTransform& Transform)
 	AddPart(this, HarpoonRoot, Cube(), FVector(0.f, 0.f, -9.f), FRotator(-15.f, 0.f, 0.f), FVector(0.08f, 0.05f, 0.2f), Black);
 	AddPart(this, HarpoonRoot, Cylinder(), FVector(50.f, 0.f, 4.f), FRotator(90.f, 0.f, 0.f), FVector(0.025f, 0.025f, 0.95f), Steel);
 	AddPart(this, HarpoonRoot, Cone(), FVector(100.f, 0.f, 4.f), FRotator(-90.f, 0.f, 0.f), FVector(0.05f, 0.05f, 0.1f), Steel);
-	// Hand net: handle + hoop + mesh
+	// Hand net: the Blender model (handle, brass hoop, knotted netting); primitives when it is missing
+	NetBag = NewObject<USceneComponent>(this);
+	NetBag->CreationMethod = EComponentCreationMethod::UserConstructionScript;
+	NetBag->SetupAttachment(NetRoot);
+	NetBag->RegisterComponent();
+	NetBag->SetRelativeLocation(FVector(108.f, 0.f, -4.f));
+	if (UStaticMesh* NetM = LoadObject<UStaticMesh>(nullptr, TEXT("/Game/Abyss/Diver/SM_HandNet.SM_HandNet"), nullptr, LOAD_NoWarn | LOAD_Quiet))
+	{
+		UStaticMeshComponent* NC = AddPart(this, NetRoot, NetM, FVector(-6.f, 0.f, 0.f), FRotator::ZeroRotator, FVector(1.f), nullptr);
+		const TArray<FStaticMaterial>& NS = NetM->GetStaticMaterials();
+		for (int32 i = 0; NC && i < NS.Num(); ++i)
+		{
+			const FString N = NS[i].MaterialSlotName.ToString();
+			NC->SetMaterial(i, N.Contains(TEXT("Brass")) ? Lit(this, FLinearColor(0.85f, 0.6f, 0.25f), 0.25f, 1.f)
+				: N.Contains(TEXT("Grip")) ? Lit(this, FLinearColor(0.04f, 0.04f, 0.05f), 0.8f)
+				: N.Contains(TEXT("Net")) ? Lit(this, FLinearColor(0.8f, 0.78f, 0.66f), 0.75f)
+				: Lit(this, FLinearColor(0.32f, 0.19f, 0.1f), 0.55f));
+		}
+	}
+	else
+	{
 	AddPart(this, NetRoot, Cylinder(), FVector(30.f, 0.f, 0.f), FRotator(90.f, 0.f, 0.f), FVector(0.04f, 0.04f, 0.6f), Black);
 	UInstancedStaticMeshComponent* Hoop = AddInstanced(this, NetRoot, Cube(), Steel);
 	for (int32 i = 0; i < 20; ++i)
@@ -175,6 +195,7 @@ void ADiverPawn::OnConstruction(const FTransform& Transform)
 	}
 	AddPart(this, NetRoot, Cylinder(), FVector(92.f, 0.f, 0.f), FRotator(90.f, 0.f, 0.f), FVector(0.6f, 0.6f, 0.01f), AbyssAssets::Glass(this, FLinearColor(0.9f, 0.9f, 0.85f), 0.35f));
 	AddPart(this, NetRoot, Cone(), FVector(70.f, 0.f, 0.f), FRotator(90.f, 0.f, 0.f), FVector(0.55f, 0.55f, 0.4f), AbyssAssets::Glass(this, FLinearColor(0.9f, 0.9f, 0.85f), 0.2f));
+	}
 
 	Bubbles->SetStaticMesh(Sphere());
 	Bubbles->SetMaterial(0, Lit(this, FLinearColor(0.85f, 0.95f, 1.f), 0.05f, 0.6f, 0.4f));
@@ -281,7 +302,7 @@ void ADiverPawn::AnimateRig(float Dt, float Speed01)
 			// recoil / net sweep on top of the clip
 			const FVector Side(1.f, 0.f, 0.f);
 			if (Tool == EDiverTool::Harpoon) RotateBone(L, Bone(TEXT("RightForeArm")), Side, -ShootKick * 20.f * ToolOut);
-			else if (!bSwingResolved) RotateBone(L, Bone(TEXT("RightArm")), Side, FMath::Lerp(-60.f, 70.f, FMath::Clamp(SwingTime / 0.4f, 0.f, 1.f)));
+			else if (SwingTime < 0.9f) RotateBone(L, Bone(TEXT("RightArm")), Side, FMath::Lerp(-60.f, 70.f, FMath::Clamp(SwingTime / 0.55f, 0.f, 1.f)) * (1.f - FMath::Clamp((SwingTime - 0.55f) / 0.35f, 0.f, 1.f)));
 			DiverMesh->BoneSpaceTransforms = L;
 			DiverMesh->MarkRefreshTransformDirty();
 			ShootKick = FMath::FInterpTo(ShootKick, 0.f, Dt, 8.f);
@@ -448,7 +469,7 @@ bool ADiverPawn::LandFish(ACatchableFish* F, ECatchMethod Method, bool bPrime)
 {
 	AAbyssGameMode* GM = AAbyssGameMode::Get(this);
 	if (!GM) return false;
-	if (GM->AddFish(F->Type, bPrime, Method != ECatchMethod::Harpoon))
+	if (GM->AddFish(F->Type, bPrime, Method != ECatchMethod::Harpoon, F->Size, F->IsCalm()))
 	{
 		DiveCatch[(int32)F->Type]++;
 		F->OnCaught();
@@ -554,6 +575,7 @@ void ADiverPawn::ResolveNet()
 		const bool bPrime = F->PrimeIfCaught(ECatchMethod::Net, Haul);
 		if (LandFish(F, ECatchMethod::Net, bPrime))
 		{
+			F->OnNetted(NetBag, 1.1f);
 			++Caught;
 			if (bPrime) ++PrimeN;
 		}
@@ -671,9 +693,11 @@ void ADiverPawn::Tick(float Dt)
 	if (!bSwingResolved)
 	{
 		SwingTime += Dt;
-		const float A = FMath::Clamp(SwingTime / 0.4f, 0.f, 1.f);
-		NetRoot->SetRelativeRotation(FRotator(0.f, FMath::Lerp(55.f, -55.f, A), 0.f));
-		if (A >= 0.5f)
+		const float A = FMath::Clamp(SwingTime / 0.55f, 0.f, 1.f);
+		const float E = A * A * (3.f - 2.f * A);
+		// wind up wide, sweep through the school, roll the bag closed
+		NetRoot->SetRelativeRotation(FRotator(FMath::Lerp(18.f, -14.f, E), FMath::Lerp(62.f, -48.f, E), FMath::Lerp(0.f, 120.f, FMath::Clamp((A - 0.55f) / 0.45f, 0.f, 1.f))));
+		if (A >= 0.55f)
 		{
 			bSwingResolved = true;
 			ResolveNet();

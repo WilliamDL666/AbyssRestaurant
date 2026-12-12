@@ -46,6 +46,12 @@ void AAbyssPlayerController::SetupInputComponent()
 void AAbyssPlayerController::Order(int32 Index)
 {
 	AAbyssGameMode* GM = AAbyssGameMode::Get(this);
+	// the tutorial's title card: [1] whole loop, [2] fishing, [3] kitchen
+	if (GM && GM->IsTutorial() && GM->TutStep == 0)
+	{
+		if (Index <= 2) GM->ChooseTutorial(Index);
+		return;
+	}
 	if (GM && GM->Phase == EAbyssPhase::Restaurant && GM->GetDome())
 	{
 		if (GM->GetDome()->Counter.bOpen)
@@ -161,7 +167,11 @@ void AAbyssPlayerController::DebugRestaurant()
 
 void AAbyssPlayerController::UpgradeRestaurant()
 {
-	if (AAbyssGameMode* GM = AAbyssGameMode::Get(this)) GM->TryUpgrade(3);
+	if (AAbyssGameMode* GM = AAbyssGameMode::Get(this))
+	{
+		if (GM->Phase == EAbyssPhase::Explore) GM->ReleaseLast();
+		else GM->TryUpgrade(3);
+	}
 }
 
 void AAbyssPlayerController::NewGame()

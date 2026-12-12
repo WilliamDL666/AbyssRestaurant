@@ -36,6 +36,15 @@ public:
 	bool IsHiding() const { return bHidden && !bCaught; }
 	void SetBeingCaught(bool bOn) { bBeingCaught = bOn; }
 	void OnCaught();
+	// 0 juvenile, 1 adult, 2 egg-bearing breeder (rolled each time it appears)
+	uint8 Size = 1;
+	float SizeScale() const { return Size == 0 ? 0.65f : Size == 2 ? 1.2f : 1.f; }
+	void RollSize();
+	// kept out of the sea for today because the species' stock is low
+	void SetDormant(bool bOn);
+	bool IsDormant() const { return bDormant; }
+	// scooped by the diver's net: rides in the bag, wriggling, for a moment before it goes to the hold
+	void OnNetted(USceneComponent* Bag, float Hold);
 	float GetRadius() const { return 45.f * Def().Scale; }
 
 	// 0 = calm .. 1 = spooked. A calm fish can be landed as a PRIME catch.
@@ -57,8 +66,9 @@ public:
 	// Where it will be in a few seconds (tuna follow their loop)
 	FVector PredictRoute(float Seconds) const;
 	FVector GetDen() const { return Den; }
+	FVector GetSwimVelocity() const { return Velocity; }
 	// extra yaw for the Tripo tuna so its nose points along +X (0 or 180)
-	static constexpr float TunaModelYaw = 0.f;
+	static constexpr float TunaModelYaw = 180.f;   // its nose is at the far end of its long axis
 	// A fish model for show (the aquarium): runtime components under Parent, returns its root + the tail pivot to wag
 	static USceneComponent* MakeDisplayFish(AActor* Owner, USceneComponent* Parent, EFishType Type, float Scale, USceneComponent*& OutTail);
 
@@ -79,7 +89,11 @@ private:
 	float BoltTime = 0.f;
 	FVector BoltDir = FVector::ZeroVector;
 	bool bCalmAtFirstHit = false;
+	TWeakObjectPtr<USceneComponent> NetBag;
+	float NetHold = 0.f;
+	FVector NetOffset = FVector::ZeroVector;
 	bool bModel = false;
+	bool bDormant = false;
 
 	// school (leader only): the point the school gathers around
 	FVector Anchor = FVector::ZeroVector;

@@ -58,6 +58,7 @@ struct FCPot
 {
 	TArray<ECItem> Added;
 	TArray<float> Scores;
+	TArray<float> AddedT; // simmer clock when each one went in (it changes as it cooks)
 	float T = 0.f;        // simmer clock (seconds at medium heat)
 	float Boil = 0.f;     // seconds at a rolling boil (bad)
 	FCItem Fish;

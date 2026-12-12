@@ -57,6 +57,11 @@ private:
 	void DrawRecipeBook(AAbyssGameMode* GM);
 	void DrawCounter(AAbyssGameMode* GM, class ARestaurantDome* Dome);
 	void DrawCounterItem(const struct FCItem& I, const FVector2D& C, float Size, float Alpha = 1.f, float MaxW = 0.f);
+	// a picture fitted into a box of width Size keeping its own aspect, centred on C
+	void TexFit(UTexture2D* T, const FVector2D& C, float Size, const FLinearColor& Tint = FLinearColor::White, float SquashY = 1.f, float MaxH = 0.f);
+	// the cooking coach: step chips under the tickets + what to do next (demo drag / pulsing target)
+	void DrawCookGuide(class AAbyssGameMode* GM, class ARestaurantDome* Dome, const struct FCounterLayout& L, float ChipY);
+	void Arrow(float X, float Y, float Size, const FLinearColor& C);
 	void DrawEnding(AAbyssGameMode* GM);
 	void DrawPrep(AAbyssGameMode* GM);
 	void DrawTutorial(AAbyssGameMode* GM);

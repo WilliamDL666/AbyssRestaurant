@@ -34,4 +34,8 @@ public:
 	UPROPERTY() TArray<bool> TankPrime;
 	UPROPERTY() int32 TankSlots = 3;
 	UPROPERTY() TArray<int32> Studied;
+	// ocean ledger
+	UPROPERTY() TArray<float> Pop;
+	UPROPERTY() float ReefHealth = 70.f;
+	UPROPERTY() int32 OceanCredit = 0;
 };

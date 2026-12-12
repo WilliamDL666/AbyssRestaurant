@@ -527,7 +527,7 @@ void ASubmarinePawn::UpdateTarget(float Dt)
 			{
 				const FFishDef& D = Target->Def();
 				const bool bPrime = bTargetPrime;
-				if (GM && GM->AddFish(Target->Type, bPrime, true))
+				if (GM && GM->AddFish(Target->Type, bPrime, true, Target->Size, Target->IsCalm()))
 				{
 					if (bPrime) GM->ShowToast(FString::Printf(TEXT("PRIME catch: %s!  Sells for +35%%"), D.Name), FLinearColor(1.f, 0.85f, 0.3f), 3.f);
 					else GM->ShowToast(FString::Printf(TEXT("Caught: %s (ordinary) - it was spooked. %s"), D.Name, AbyssData::PrimeTip(Target->Type)), FLinearColor(0.4f, 1.f, 0.8f), 4.f);

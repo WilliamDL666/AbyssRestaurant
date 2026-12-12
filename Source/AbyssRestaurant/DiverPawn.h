@@ -59,9 +59,10 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Diver") float SafeRange = 3300.f;
 	UPROPERTY(EditAnywhere, Category = "Diver") float HarpoonRange = 1400.f;
 	UPROPERTY(EditAnywhere, Category = "Diver") float HarpoonCooldown = 1.0f;
-	UPROPERTY(EditAnywhere, Category = "Diver") float NetRange = 420.f;
-	UPROPERTY(EditAnywhere, Category = "Diver") float NetConeDegrees = 55.f;
-	UPROPERTY(EditAnywhere, Category = "Diver") int32 NetMaxCatch = 3;
+	UPROPERTY(EditAnywhere, Category = "Diver") float NetRange = 580.f;
+	UPROPERTY(EditAnywhere, Category = "Diver") float NetConeDegrees = 70.f;
+	UPROPERTY(EditAnywhere, Category = "Diver") int32 NetMaxCatch = 4;
+	UPROPERTY(Transient) TObjectPtr<USceneComponent> NetBag;   // where netted fish ride for a moment
 
 	// --- read by HUD / GameMode ---
 	EDiverTool Tool = EDiverTool::Harpoon;

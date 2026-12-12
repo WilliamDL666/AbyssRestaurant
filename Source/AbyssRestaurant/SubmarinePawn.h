@@ -39,7 +39,7 @@ public:
 	UPROPERTY(EditAnywhere, Category = "Sub") float CruiseSpeed = 850.f;
 	UPROPERTY(EditAnywhere, Category = "Sub") float BoostMultiplier = 1.9f;
 	UPROPERTY(EditAnywhere, Category = "Sub") float BaseCatchRange = 2200.f;
-	UPROPERTY(EditAnywhere, Category = "Sub") float CatchConeDegrees = 16.f;
+	UPROPERTY(EditAnywhere, Category = "Sub") float CatchConeDegrees = 24.f;
 	UPROPERTY(EditAnywhere, Category = "Sub") float HeadlightCandela = 1800.f;
 	UPROPERTY(EditAnywhere, Category = "Sub") bool bShowFakeBeam = false;
 

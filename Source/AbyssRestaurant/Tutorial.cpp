@@ -30,6 +30,22 @@ void AAbyssGameMode::StartTutorial()
 	SpawnTutorialFish();
 }
 
+void AAbyssGameMode::ChooseTutorial(int32 Mode)
+{
+	TutMode = Mode;
+	if (Mode == 2)
+	{
+		// kitchen only: a hold full of fish (some prime, some alive), straight to the pre-opening screen
+		TutNext();
+		DebugJumpToRestaurant();
+		TutStep = 9;
+		TutTime = 0.f;
+		ShowToast(TEXT("Kitchen lesson: your hold has been stocked with fish"), FLinearColor(0.6f, 0.95f, 1.f), 4.f);
+		return;
+	}
+	TutNext();
+}
+
 void AAbyssGameMode::ToggleTutorial()
 {
 	if (bTutorial)
@@ -122,7 +138,16 @@ void AAbyssGameMode::TickTutorial(float Dt)
 	case 5: bDone = IsDiving() || Stock[(int32)EFishType::Yellowtail] > 0; break;
 	case 6: bDone = Stock[(int32)EFishType::Yellowtail] > 0; break;
 	case 7: bDone = !IsDiving(); break;
-	case 8: bDone = Phase != EAbyssPhase::Explore; break;
+	case 8:
+		bDone = Phase != EAbyssPhase::Explore;
+		if (bDone && TutMode == 1)
+		{
+			bTutorial = false;
+			AbyssSfx::Play(this, TEXT("Chime"), 0.8f);
+			ShowToast(TEXT("Fishing lesson complete! Press [F1] any time for the kitchen lesson"), FLinearColor(0.6f, 1.f, 0.7f), 6.f);
+			return;
+		}
+		break;
 	case 9:
 	{
 		bool bMenu = false;
@@ -160,7 +185,7 @@ void AAbyssGameMode::TutorialText(FString& Title, TArray<FString>& L) const
 		Title = TEXT("TUTORIAL LEVEL");
 		L = { TEXT("By day you catch fish from your submarine. By night you cook them."), TEXT("How well you catch a fish decides what its dish sells for."),
 			TEXT("This practice day does not count: battery and oxygen never run out,"), TEXT("guests are patient, and Day 1 begins once tonight's service is over."),
-			TEXT("[Enter] start the tutorial          [F1] skip to Day 1") };
+			TEXT("[1] Full tutorial     [2] Fishing only     [3] Kitchen only     [F1] Skip to Day 1") };
 		break;
 	case 1:
 		Title = TEXT("Drive the submarine");

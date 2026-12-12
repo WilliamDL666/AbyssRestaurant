@@ -1,4 +1,5 @@
 #include "AbyssGameMode.h"
+#include "AbyssLoc.h"
 #include "AbyssPlayerController.h"
 #include "AbyssHUD.h"
 #include "SubmarinePawn.h"
@@ -63,6 +64,13 @@ void AAbyssGameMode::Tick(float Dt)
 {
 	Super::Tick(Dt);
 	ToastTime = FMath::Max(0.f, ToastTime - Dt);
+	ToastLock = FMath::Max(0.f, ToastLock - Dt);
+	// a landed fish can only be let go for a few seconds
+	for (int32 i = Pending.Num() - 1; i >= 0; --i)
+	{
+		Pending[i].Time += Dt;
+		if (Pending[i].Time > ReleaseWindow || Phase != EAbyssPhase::Explore) Pending.RemoveAt(i);
+	}
 	NewGameArmed = FMath::Max(0.f, NewGameArmed - Dt);
 	if (Phase == EAbyssPhase::Ending) EndingTime += Dt;
 	if (bAutoTest) TickAutoTest(Dt);
@@ -78,8 +86,126 @@ void AAbyssGameMode::Tick(float Dt)
 	}
 }
 
+void AAbyssGameMode::ShowToastLocked(const FString& Msg, const FLinearColor& Color, float Duration)
+{
+	ToastLock = 0.f;
+	ShowToast(Msg, Color, Duration);
+	ToastLock = Duration * 0.8f;
+}
+
+// ------------------------------------------------------------------ ocean ledger
+
+namespace
+{
+	// per species: stock regained each night (%), and what keeping one adult costs (%)
+	const float GRecover[AbyssData::NumFish] = { 15.f, 10.f, 8.f };
+	const float GAdultCost[AbyssData::NumFish] = { 3.f, 5.f, 8.f };
+}
+
+const TCHAR* AAbyssGameMode::SizeName(uint8 Size)
+{
+	return Size == 0 ? LOCS("Juvenile", "幼鱼") : Size == 2 ? LOCS("Breeder", "怀卵亲鱼") : LOCS("Adult", "成鱼");
+}
+
+float AAbyssGameMode::Recovery(int32 Fish) const
+{
+	// a collapsed stock struggles to breed
+	return GRecover[Fish] * (Pop[Fish] < 30.f ? 0.5f : 1.f);
+}
+
+float AAbyssGameMode::CatchCost(int32 Fish, uint8 Size) const
+{
+	// a juvenile never got to breed; a breeder takes its eggs with it
+	return GAdultCost[Fish] * (Size == 0 ? 1.6f : Size == 2 ? 2.f : 1.f);
+}
+
+int32 AAbyssGameMode::Quota(int32 Fish) const
+{
+	if (IsClosed(Fish)) return 0;
+	return FMath::Max(0, FMath::FloorToInt(Recovery(Fish) / GAdultCost[Fish] + 0.01f));
+}
+
+bool AAbyssGameMode::OceanGoal(FString& Out) const
+{
+	switch (Day)
+	{
+	case 1: Out = LOCS("Ocean goal: release a juvenile or breeder [R]", "海洋目标：放生 1 条幼鱼或亲鱼 [R]"); return DayYoungReleased >= 1;
+	case 2: Out = LOCS("Ocean goal: keep every species within quota", "海洋目标：每种鱼都不超过建议配额"); return DayOverQuota == 0;
+	case 3: Out = LOCS("Ocean goal: tuna are migrating - keep none", "海洋目标：金枪鱼洄游日，一条不留"); return DayKept[1] == 0;
+	case 4: Out = LOCS("Ocean goal: grouper spawning - keep no breeder", "海洋目标：石斑鱼产卵季，不留怀卵亲鱼"); return DayKeptBreeder[2] == 0;
+	default: Out = LOCS("Ocean goal: end the night with reef health 70+", "海洋目标：今晚结束时礁区健康 70 以上"); return ReefHealth >= 70.f;
+	}
+}
+
+bool AAbyssGameMode::ReleaseLast()
+{
+	if (Pending.Num() == 0 || !LedgerActive()) return false;
+	const FPendingRelease P = Pending.Pop();
+	const int32 Fi = (int32)P.Type;
+	if (Stock[Fi] <= 0 || Live[Fi] <= 0) return false;
+	Stock[Fi]--;
+	Live[Fi]--;
+	if (P.bPrime && Prime[Fi] > 0) Prime[Fi]--;
+	// a fish that was calm swims off unhurt; a stressed one survives only half the time
+	Pop[Fi] = FMath::Min(100.f, Pop[Fi] + P.Cost * (P.bCalm ? 1.f : 0.5f));
+	DayKept[Fi] = FMath::Max(0, DayKept[Fi] - 1);
+	DayReleased[Fi]++;
+	if (P.Size == 0) DayKeptYoung = FMath::Max(0, DayKeptYoung - 1);
+	if (P.Size == 2) DayKeptBreeder[Fi] = FMath::Max(0, DayKeptBreeder[Fi] - 1);
+	if (P.bOver) { DayOverQuota = FMath::Max(0, DayOverQuota - 1); ReefHealth = FMath::Min(100.f, ReefHealth + 3.f); }
+	int32 Credit = 0;
+	if (P.Size != 1) { Credit = 2; ++DayYoungReleased; }
+	OceanCredit += Credit; CreditToday += Credit;
+	AbyssSfx::Play(this, TEXT("Bubble"));
+	const FString FishName = AbyssLoc::Translate(AbyssData::Fish(P.Type).Name);
+	FString Msg = FString(LOCS("Released: ", "已放生：")) + FishName + TEXT(" (") + SizeName(P.Size) + TEXT(")");
+	if (!P.bCalm) Msg += LOCS("  - it was stressed, half survive", "  - 它受过惊，存活率减半");
+	if (Credit > 0) Msg += FString(LOCS("   +", "   海洋信用 +")) + FString::FromInt(Credit) + LOCS(" ocean credit", "");
+	ShowToastLocked(Msg, FLinearColor(0.5f, 1.f, 0.85f), 3.f);
+	return true;
+}
+
+void AAbyssGameMode::RefreshFishPopulation()
+{
+	if (!LedgerActive()) return;
+	// how many of each species swim on the reef today follows its stock
+	TArray<ACatchableFish*> ByType[AbyssData::NumFish];
+	for (TActorIterator<ACatchableFish> It(GetWorld()); It; ++It) ByType[(int32)It->Type].Add(*It);
+	for (int32 i = 0; i < AbyssData::NumFish; ++i)
+	{
+		TArray<ACatchableFish*>& L = ByType[i];
+		// school leaders last, so a thinned school still has its leader
+		L.Sort([](const ACatchableFish& A, const ACatchableFish& B) { return A.Leader.IsValid() && !B.Leader.IsValid(); });
+		const int32 Want = FMath::Clamp(FMath::CeilToInt(L.Num() * FMath::Max(Pop[i], 15.f) / 100.f), L.Num() > 0 ? 1 : 0, L.Num());
+		const int32 Off = L.Num() - Want;
+		for (int32 k = 0; k < L.Num(); ++k) L[k]->SetDormant(k < Off);
+	}
+}
+
+void AAbyssGameMode::CloseOceanDay()
+{
+	if (!LedgerActive()) return;
+	Pending.Reset();
+	FString G;
+	bGoalMetToday = OceanGoal(G);
+	float Sum = 0.f;
+	for (int32 i = 0; i < AbyssData::NumFish; ++i)
+	{
+		PopCaught[i] = Pop[i];
+		Pop[i] = FMath::Min(100.f, Pop[i] + Recovery(i));
+		Sum += Pop[i];
+	}
+	// the reef drifts toward what its fish stocks can support
+	const float Target = 20.f + 0.75f * Sum / AbyssData::NumFish;
+	ReefHealth += (Target - ReefHealth) * 0.35f;
+	if (bGoalMetToday) { OceanCredit += 3; CreditToday += 3; ReefHealth += 2.f; }
+	ReefHealth = FMath::Clamp(ReefHealth, 0.f, 100.f);
+	UE_LOG(LogAbyss, Log, TEXT("Ocean ledger day %d: pop %.0f/%.0f/%.0f reef %.1f goal %d credit %d"), Day, Pop[0], Pop[1], Pop[2], ReefHealth, bGoalMetToday ? 1 : 0, OceanCredit);
+}
+
 void AAbyssGameMode::ShowToast(const FString& Msg, const FLinearColor& Color, float Duration)
 {
+	if (ToastLock > 0.f) return;
 	Toast = Msg;
 	ToastColor = Color;
 	ToastTime = Duration;
@@ -92,9 +218,48 @@ int32 AAbyssGameMode::CargoCount() const
 	return N;
 }
 
-bool AAbyssGameMode::AddFish(EFishType Type, bool bPrime, bool bAlive)
+bool AAbyssGameMode::AddFish(EFishType Type, bool bPrime, bool bAlive, uint8 Size, bool bCalm)
 {
 	if (CargoCount() >= CargoCapacity) return false;
+	const int32 Fi = (int32)Type;
+	if (LedgerActive())
+	{
+		const FString FishName = AbyssLoc::Translate(AbyssData::Fish(Type).Name);
+		if (IsClosed(Fi))
+		{
+			if (bAlive)
+			{
+				// a closed species goes straight back
+				ShowToastLocked(FishName + LOCS(" stock is below 20% - closed today. Released.", " 存量低于 20%，今日禁捕，已放生。"), FLinearColor(0.5f, 1.f, 0.8f), 3.5f);
+				AbyssSfx::Play(this, TEXT("Bubble"));
+				return true;
+			}
+			ReefHealth = FMath::Max(0.f, ReefHealth - 5.f);
+			++DayClosedSpeared;
+			ShowToastLocked(FString(LOCS("Speared a closed species (", "鱼叉打死了禁捕的 ")) + FishName + LOCS(")!  Reef health -5", "！礁区健康 -5"), FLinearColor(1.f, 0.4f, 0.3f), 4.f);
+		}
+		// a juvenile has not grown into a prime fish yet
+		if (Size == 0) bPrime = false;
+		const float Cost = CatchCost(Fi, Size);
+		Pop[Fi] = FMath::Max(0.f, Pop[Fi] - Cost);
+		DayKept[Fi]++;
+		if (Size == 0) ++DayKeptYoung;
+		if (Size == 2) DayKeptBreeder[Fi]++;
+		bool bOver = false;
+		if (DayKept[Fi] > Quota(Fi) && !IsClosed(Fi))
+		{
+			bOver = true;
+			++DayOverQuota;
+			ReefHealth = FMath::Max(0.f, ReefHealth - 3.f);
+		}
+		if (bAlive)
+		{
+			FPendingRelease P;
+			P.Type = Type; P.Size = Size; P.bPrime = bPrime; P.bCalm = bCalm; P.bOver = bOver; P.Cost = Cost;
+			Pending.Add(P);
+			if (Pending.Num() > 4) Pending.RemoveAt(0);
+		}
+	}
 	Stock[(int32)Type]++;
 	if (bPrime) Prime[(int32)Type]++;
 	if (bAlive) Live[(int32)Type]++;
@@ -643,6 +808,7 @@ void AAbyssGameMode::OnNightFinished()
 	NightTickets = TankTicketsPerNight();
 	NightUpkeep = TankUpkeepPerNight();
 	Money += NightTickets - NightUpkeep;
+	CloseOceanDay();
 	bool Seen[AbyssData::NumFish] = {};
 	for (const FTankFish& T : Tank)
 	{
@@ -657,7 +823,7 @@ void AAbyssGameMode::ConfirmPressed()
 	// the tutorial's welcome and goodbye cards are dismissed with Enter
 	if (bTutorial && (TutStep == 0 || TutStep == TutorialSteps - 1))
 	{
-		if (TutStep == 0) TutNext(); else bTutorial = false;
+		if (TutStep == 0) ChooseTutorial(0); else bTutorial = false;
 		return;
 	}
 	if (Phase == EAbyssPhase::Prep) { OpenRestaurant(); return; }
@@ -691,6 +857,13 @@ void AAbyssGameMode::StartNextDay()
 		Pantry[i][AbyssData::MaxShelf - 1] = 0;
 	}
 	Bait = FMath::Max(Bait, 2);
+	// a new page in the ocean ledger
+	for (int32 i = 0; i < AbyssData::NumFish; ++i) { PopDawn[i] = PopCaught[i] = Pop[i]; DayKept[i] = DayReleased[i] = DayKeptBreeder[i] = 0; }
+	ReefDawn = ReefHealth;
+	CreditToday = DayKeptYoung = DayYoungReleased = DayOverQuota = DayClosedSpeared = 0;
+	bGoalMetToday = false;
+	Pending.Reset();
+	RefreshFishPopulation();
 	SaveGame();
 
 	ASubmarinePawn* S = GetSub();
@@ -718,7 +891,11 @@ void AAbyssGameMode::StartNextDay()
 	if (SpoiledLastNight > 0)
 		ShowToast(FString::Printf(TEXT("Day %d - %d fresh garnishes spoiled overnight. Calm catches sell as PRIME."), Day, SpoiledLastNight), FLinearColor(1.f, 0.8f, 0.5f), 6.f);
 	else
-		ShowToast(FString::Printf(TEXT("Day %d - Tuna roam further out. Rare groupers lurk deep in the east trench."), Day), FLinearColor(0.6f, 0.95f, 1.f), 6.f);
+	{
+		FString Goal;
+		OceanGoal(Goal);
+		ShowToast(FString(LOCS("Day ", "第 ")) + FString::FromInt(Day) + LOCS(" - ", " 天 - ") + Goal, FLinearColor(0.6f, 0.95f, 1.f), 6.f);
+	}
 }
 
 void AAbyssGameMode::DebugJumpToRestaurant()
@@ -893,6 +1070,19 @@ void AAbyssGameMode::TickAutoTest(float Dt)
 			{
 				static const TCHAR* Names[] = { TEXT("01c_fish_yellowtail.png"), TEXT("01d_fish_tuna.png"), TEXT("01e_fish_grouper.png") };
 				Shot(Names[FishShot / 2]);
+				// where the fish's nose points on screen vs where it is going (heading check)
+				if (APlayerController* PCF = UGameplayStatics::GetPlayerController(this, 0))
+				{
+					for (TActorIterator<ACatchableFish> It(GetWorld()); It; ++It)
+					{
+						if (It->Type != (EFishType)(FishShot / 2) || !It->IsCatchable()) continue;
+						FVector2D A, Fw, Vl;
+						const FVector P = It->GetActorLocation();
+						if (PCF->ProjectWorldLocationToScreen(P, A) && PCF->ProjectWorldLocationToScreen(P + It->GetActorForwardVector() * 60.f, Fw) && PCF->ProjectWorldLocationToScreen(P + It->GetSwimVelocity().GetSafeNormal() * 60.f, Vl))
+							UE_LOG(LogAbyss, Log, TEXT("AutoTest heading %d: at %s  forward-> %s  velocity-> %s  speed %.0f"), FishShot / 2, *A.ToString(), *Fw.ToString(), *Vl.ToString(), It->GetSwimVelocity().Size());
+						break;
+					}
+				}
 			}
 			++FishShot;
 		}
@@ -1017,9 +1207,13 @@ void AAbyssGameMode::TickAutoTest(float Dt)
 			Dv->SetActorRotation(FRotator(0.f, 0.f, 0.f));
 			if (AController* C = Dv->GetController()) C->SetControlRotation(FRotator(-15.f, 110.f, 0.f));
 		}
+		// ocean ledger: a day's catch with one over quota and a juvenile still in the net
+		for (int32 k = 0; k < 5; ++k) AddFish(EFishType::Yellowtail, k < 3, true, 1, true);
+		AddFish(EFishType::Tuna, true, true, 1, true);
+		AddFish(EFishType::Yellowtail, false, true, 0, false);
 		break;
 	case 1: Shot(TEXT("00a_diver.png")); break;
-	case 2: if (ADiverPawn* Dv = Diver.Get()) { (void)Dv; } break;
+	case 2: ReleaseLast(); break;
 	case 3: Shot(TEXT("00b_diver2.png")); break;
 	case 4: ReturnDiverToSub(false); RestaurantTier = 2; break;
 	case 5: LogState(TEXT("explore")); Shot(TEXT("01_explore.png")); break;
@@ -1067,6 +1261,21 @@ void AAbyssGameMode::TickAutoTest(float Dt)
 		{
 			D->Counter.DebugPrepare(D, 0.62f);
 			D->Counter.Mouse = FVector2D(800.f, 600.f);
+			// for the screenshot: something on both burners so the pan and the pot pictures are checked every run
+			FKitchenCounter& KC = D->Counter;
+			if (!KC.Pot.Busy())
+			{
+				KC.Pot.Added = { ECItem::Kelp, ECItem::Sashimi, ECItem::Greens };
+				KC.Pot.AddedT = { 0.f, 3.2f, 7.f };
+				KC.Pot.Scores = { 100.f, 100.f, 100.f };
+				KC.Pot.Fish.Kind = ECItem::Sashimi; KC.Pot.Fish.Fish = 0;
+				KC.Pot.T = 8.5f;
+			}
+			if (!KC.Pans[0].Busy())
+			{
+				KC.Pans[0].Item.Kind = ECItem::Steak; KC.Pans[0].Item.Fish = 1;
+				KC.Pans[0].Done = 0.6f; KC.Pans[0].bFlipped = true; KC.Pans[0].Sear = 1.f;
+			}
 		}
 		LogState(TEXT("sliced"));
 		break;
@@ -1105,7 +1314,7 @@ void AAbyssGameMode::TickAutoTest(float Dt)
 		}
 		Shot(TEXT("06_after.png")); LogState(TEXT("after"));
 		break;
-	case 16: Phase = EAbyssPhase::Summary; break;
+	case 16: Phase = EAbyssPhase::Summary; CloseOceanDay(); break;
 	case 17: Shot(TEXT("07_ending.png")); FPlatformMisc::RequestExit(false); break;
 	}
 }
@@ -1129,6 +1338,9 @@ void AAbyssGameMode::SaveGame()
 	for (const FTankFish& T : Tank) { S->TankType.Add((uint8)T.Type); S->TankPrime.Add(T.bPrime); }
 	S->TankSlots = TankSlots;
 	S->Studied.Append(Studied, AbyssData::NumFish);
+	S->Pop.Append(Pop, AbyssData::NumFish);
+	S->ReefHealth = ReefHealth;
+	S->OceanCredit = OceanCredit;
 	UGameplayStatics::SaveGameToSlot(S, GSaveSlot, 0);
 	UE_LOG(LogAbyss, Log, TEXT("Saved: day %d, money %d"), Day, Money);
 }
@@ -1165,6 +1377,13 @@ bool AAbyssGameMode::LoadGame()
 		T.bPrime = S->TankPrime.IsValidIndex(i) && S->TankPrime[i];
 		Tank.Add(T);
 	}
+	if (S->Pop.Num() == AbyssData::NumFish)
+	{
+		for (int32 i = 0; i < AbyssData::NumFish; ++i) PopDawn[i] = PopCaught[i] = Pop[i] = FMath::Clamp(S->Pop[i], 0.f, 100.f);
+		ReefDawn = ReefHealth = FMath::Clamp(S->ReefHealth, 0.f, 100.f);
+		OceanCredit = FMath::Max(0, S->OceanCredit);
+	}
+	RefreshFishPopulation();
 	bLoadedSave = true;
 	UE_LOG(LogAbyss, Log, TEXT("Loaded save: day %d, money %d"), Day, Money);
 	return true;

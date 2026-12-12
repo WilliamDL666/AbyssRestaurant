@@ -23,18 +23,32 @@ namespace
 
 	// A finished, textured fish model (Tripo): /Game/Abyss/Fish/SM_<Key>Model. Fitted to the same 110 cm length with
 	// its long axis on +X. Returns false when there is none.
-	bool AddTexturedFish(AActor* Owner, USceneComponent* Parent, EFishType T, bool bConstruction)
+	bool AddTexturedFish(AActor* Owner, USceneComponent* Parent, USceneComponent* TailPivot, EFishType T, bool bConstruction)
 	{
 		UStaticMesh* M = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/Abyss/Fish/SM_%sModel.SM_%sModel"), FishKey(T), FishKey(T)), nullptr, LOAD_NoWarn | LOAD_Quiet);
 		if (!M) return false;
-		const FBox B = M->GetBoundingBox();
+		// the tail cut off in Blender (Scripts/blender_split_fish_tail.py), same coordinates as the body
+		UStaticMesh* TM = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/Abyss/Fish/SM_%sModelTail.SM_%sModelTail"), FishKey(T), FishKey(T)), nullptr, LOAD_NoWarn | LOAD_Quiet);
+		FBox B = M->GetBoundingBox();
+		if (TM) B += TM->GetBoundingBox();
 		const FVector Sz = B.GetSize();
 		const bool bLongY = Sz.Y > Sz.X;
 		const float Sc = 110.f / FMath::Max(bLongY ? Sz.Y : Sz.X, 1.f);
 		// which way the nose points along that axis differs per model
 		const float Yaw = (bLongY ? -90.f : 0.f) + (T == EFishType::Tuna ? ACatchableFish::TunaModelYaw : 0.f);
 		const FRotator Rot(0.f, Yaw, 0.f);
-		AbyssAssets::AddPart(Owner, Parent, M, -Rot.RotateVector(B.GetCenter() * Sc), Rot, FVector(Sc), nullptr, false, bConstruction);
+		const FVector Bc = B.GetCenter();
+		AbyssAssets::AddPart(Owner, Parent, M, -Rot.RotateVector(Bc * Sc), Rot, FVector(Sc), nullptr, false, bConstruction);
+		if (TM && TailPivot)
+		{
+			// the joint = the tail piece's face nearest the body, on the fish's centre line
+			const FBox TB = TM->GetBoundingBox();
+			FVector J = Bc;
+			if (bLongY) J.Y = TB.GetCenter().Y < Bc.Y ? TB.Max.Y : TB.Min.Y;
+			else        J.X = TB.GetCenter().X < Bc.X ? TB.Max.X : TB.Min.X;
+			TailPivot->SetRelativeLocation(Rot.RotateVector((J - Bc) * Sc));
+			AbyssAssets::AddPart(Owner, TailPivot, TM, -Rot.RotateVector(J * Sc), Rot, FVector(Sc), nullptr, false, bConstruction);
+		}
 		return true;
 	}
 
@@ -72,9 +86,9 @@ USceneComponent* ACatchableFish::MakeDisplayFish(AActor* Owner, USceneComponent*
 	OutTail->RegisterComponent();
 	UStaticMesh* BodyMesh = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/Abyss/Fish/SM_Fish_%s.SM_Fish_%s"), FishKey(Type), FishKey(Type)), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	UStaticMesh* TailMesh = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/Abyss/Fish/SM_FishTail_%s.SM_FishTail_%s"), FishKey(Type), FishKey(Type)), nullptr, LOAD_NoWarn | LOAD_Quiet);
-	if (AddTexturedFish(Owner, Root, Type, false))
+	OutTail->SetRelativeLocation(FVector(-48.f, 0.f, 0.f));
+	if (AddTexturedFish(Owner, Root, OutTail, Type, false))
 	{
-		OutTail->SetRelativeLocation(FVector(-48.f, 0.f, 0.f));
 	}
 	else if (BodyMesh && TailMesh)
 	{
@@ -118,10 +132,10 @@ void ACatchableFish::BuildVisual()
 	UStaticMesh* BodyMesh = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/Abyss/Fish/SM_Fish_%s.SM_Fish_%s"), FishKey(Type), FishKey(Type)), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	UStaticMesh* TailMesh = LoadObject<UStaticMesh>(nullptr, *FString::Printf(TEXT("/Game/Abyss/Fish/SM_FishTail_%s.SM_FishTail_%s"), FishKey(Type), FishKey(Type)), nullptr, LOAD_NoWarn | LOAD_Quiet);
 	bModel = BodyMesh && TailMesh;
-	if (AddTexturedFish(this, Visual, Type, true))
+	TailPivot->SetRelativeLocation(FVector(-48.f, 0.f, 0.f));
+	if (AddTexturedFish(this, Visual, TailPivot, Type, true))
 	{
 		bModel = true;
-		TailPivot->SetRelativeLocation(FVector(-48.f, 0.f, 0.f));
 	}
 	else if (bModel)
 	{
@@ -204,6 +218,40 @@ void ACatchableFish::BeginPlay()
 		}
 	}
 	PickGoal();
+	RollSize();
+}
+
+void ACatchableFish::RollSize()
+{
+	const AAbyssGameMode* GM = AAbyssGameMode::Get(this);
+	float Young = 0.25f, Breeder = 0.1f;
+	if (GM && !GM->IsTutorial())
+	{
+		// a fished-down species is younger and smaller on average
+		if (GM->Pop[(int32)Type] < 60.f) Young += 0.2f;
+		// grouper spawning season
+		if (Type == EFishType::Grouper && GM->Day >= 4) Breeder = 0.4f;
+	}
+	if (GM && GM->IsTutorial()) { Young = 0.f; Breeder = 0.f; }
+	const float R = FMath::FRand();
+	Size = R < Young ? 0 : R < Young + Breeder ? 2 : 1;
+	SetActorScale3D(FVector(SizeScale()));
+}
+
+void ACatchableFish::SetDormant(bool bOn)
+{
+	if (bOn == bDormant) return;
+	bDormant = bOn;
+	if (bOn)
+	{
+		OnCaught();
+		NetHold = 0.f;
+		RespawnTimer = 1e9f;
+	}
+	else if (bCaught)
+	{
+		RespawnTimer = FMath::FRandRange(0.1f, 2.f);
+	}
 }
 
 float ACatchableFish::TraceFloor(const FVector& At) const
@@ -249,7 +297,7 @@ bool ACatchableFish::PrimeIfCaught(ECatchMethod Method, int32 Haul) const
 	if (Type == EFishType::Yellowtail)
 	{
 		// a clean haul: several fish in one throw at a school that was not already fleeing. A spear tears the small fish up.
-		return Method == ECatchMethod::Net && Haul >= 3 && Alarm < 0.7f;
+		return Method == ECatchMethod::Net && Haul >= 2 && Alarm < 0.8f;
 	}
 	// tuna: intercepted, not chased down. grouper: taken before it got nervous.
 	// A spear only counts when the first hit was on a calm fish.
@@ -306,6 +354,17 @@ void ACatchableFish::SetHiding(bool bHide)
 	bBeingCaught = false;
 }
 
+void ACatchableFish::OnNetted(USceneComponent* Bag, float Hold)
+{
+	OnCaught();
+	if (!Bag) return;
+	// stays visible a moment longer, inside the bag
+	SetActorHiddenInGame(false);
+	NetBag = Bag;
+	NetHold = Hold;
+	NetOffset = FMath::VRand() * 9.f;
+}
+
 void ACatchableFish::OnCaught()
 {
 	HarpoonHitsTaken = 0;
@@ -342,30 +401,35 @@ void ACatchableFish::TickSenses(float Dt, const FVector& P)
 			if (Dist < 1100.f)
 			{
 				const float Near = 1.f - Dist / 1100.f;
-				Gain += (Sub ? (Speed > 120.f ? 2.2f : 0.5f) : (Speed > 300.f ? 1.9f : Speed > 190.f ? 0.4f : 0.f)) * Near;
+				// only a boosting diver or a moving submarine bothers them; ordinary swimming does not
+				Gain += (Sub ? (Speed > 250.f ? 1.2f : 0.f) : (Speed > 430.f ? 1.0f : 0.f)) * Near;
 			}
-			if (Dist < 150.f) Gain += 1.4f;
+			if (Dist < 90.f) Gain += 0.6f;
 			break;
 		case EFishType::Tuna:
 			// ignores a parked sub; bolts from one bearing down on it
-			if (Dist < 1700.f && Speed > 420.f)
+			// only a submarine charging straight at it from close by makes it bolt
+			if (Dist < 1100.f && Speed > 650.f)
 			{
 				const float Closing = FVector::DotProduct(Pl->GetVelocity().GetSafeNormal(), To.GetSafeNormal());
-				if (Closing > 0.3f) Gain += 1.5f * (1.f - Dist / 1700.f) * Closing;
+				if (Closing > 0.5f) Gain += 0.9f * (1.f - Dist / 1100.f) * Closing;
 			}
-			if (Dist < 380.f) Gain += 1.6f;
-			if (bLit && Dist < 900.f) Gain += 0.25f;
+			if (Dist < 160.f) Gain += 0.5f;
 			break;
 		default:
-			if (bLit) Gain += 0.6f * (1.f - Dist / 3200.f) + 0.25f;
-			if (Dist < 2400.f && Speed > 280.f) Gain += 0.75f * (1.f - Dist / 2400.f);
-			if (Dist < 320.f) Gain += 0.5f;
-			if (bFeeding) Gain *= 0.3f;
+			// bright light close up or a fast approach; a slow, dark approach is fine
+			if (bLit && Dist < 1600.f) Gain += 0.35f * (1.f - Dist / 1600.f);
+			if (Dist < 1500.f && Speed > 500.f) Gain += 0.45f * (1.f - Dist / 1500.f);
+			if (bFeeding) Gain *= 0.2f;
 			break;
 		}
 	}
 	// a species that has been studied in the display tank is easier to read
-	if (const AAbyssGameMode* GMS = AAbyssGameMode::Get(this)) { if (GMS->IsStudied(Type)) Gain *= 0.75f; }
+	if (const AAbyssGameMode* GMS = AAbyssGameMode::Get(this))
+	{
+		if (GMS->IsStudied(Type)) Gain *= 0.75f;
+		if (!GMS->IsTutorial() && GMS->Pop[(int32)Type] < 40.f) Gain *= 1.5f;
+	}
 	if (Gain > 0.f)
 	{
 		const bool bWasBelow = Alarm < 1.f;
@@ -374,7 +438,7 @@ void ACatchableFish::TickSenses(float Dt, const FVector& P)
 	}
 	else
 	{
-		Alarm = FMath::Max(0.f, Alarm - Dt * (Type == EFishType::Tuna ? 0.2f : Type == EFishType::Grouper ? 0.14f : 0.16f));
+		Alarm = FMath::Max(0.f, Alarm - Dt * (Type == EFishType::Tuna ? 0.45f : Type == EFishType::Grouper ? 0.3f : 0.4f));
 	}
 }
 
@@ -397,10 +461,32 @@ void ACatchableFish::Tick(float Dt)
 
 	if (bCaught)
 	{
+		if (NetHold > 0.f)
+		{
+			// wriggling in the net bag, shrinking into it
+			NetHold -= Dt;
+			if (USceneComponent* Bag = NetBag.Get())
+			{
+				SetActorLocationAndRotation(Bag->GetComponentLocation() + Bag->GetComponentRotation().RotateVector(NetOffset),
+					Bag->GetComponentRotation() + FRotator(0.f, FMath::Sin(Phase * 20.f) * 25.f, FMath::Sin(Phase * 13.f) * 30.f));
+				SetActorScale3D(FVector(FMath::Clamp(0.45f + NetHold, 0.45f, 0.75f) * SizeScale()));
+			}
+			TailPivot->SetRelativeRotation(FRotator(0.f, FMath::Sin(Phase * 30.f) * 35.f, 0.f));
+			if (NetHold <= 0.f) { SetActorHiddenInGame(true); SetActorScale3D(FVector(SizeScale())); NetBag = nullptr; }
+		}
 		RespawnTimer -= Dt;
 		if (RespawnTimer <= 0.f)
 		{
+			// the reef only refills as fast as the species breeds: a low stock comes back slowly
+			const AAbyssGameMode* GMR = AAbyssGameMode::Get(this);
+			if (!bDormant && GMR && !GMR->IsTutorial() && FMath::FRand() * 100.f > FMath::Max(GMR->Pop[(int32)Type], 15.f))
+			{
+				RespawnTimer = RespawnSeconds;
+				return;
+			}
+			bDormant = false;
 			bCaught = false;
+			RollSize();
 			Alarm = 0.f;
 			SetActorLocation(Type == EFishType::Tuna ? RoutePoint(RouteT) : Home);
 			Velocity = FVector::ZeroVector;
@@ -557,9 +643,12 @@ void ACatchableFish::Tick(float Dt)
 		SetActorRotation(FMath::RInterpTo(GetActorRotation(), FRotator(FMath::Clamp(Want.Pitch, -35.f, 35.f), Want.Yaw, 0.f), Dt, 4.f));
 	}
 
-	const float Wag = FMath::Sin(Phase * (bBeingCaught ? 28.f : 7.f + Velocity.Size() * 0.014f));
-	TailPivot->SetRelativeRotation(FRotator(0.f, Wag * (bModel ? 22.f : 28.f), 0.f));
-	Visual->SetRelativeRotation(FRotator(0.f, -Wag * 5.f, Wag * 2.f));
+	// tail beat: faster when swimming fast; the head swings the opposite way and the body rolls a touch
+	const float Beat = bBeingCaught ? 28.f : 6.f + Velocity.Size() * 0.016f;
+	const float Wag = FMath::Sin(Phase * Beat);
+	const float Lead = FMath::Sin(Phase * Beat - 1.1f);
+	TailPivot->SetRelativeRotation(FRotator(0.f, Wag * 32.f, 0.f));
+	Visual->SetRelativeRotation(FRotator(FMath::Sin(Phase * Beat * 0.5f) * 2.f, -Lead * 9.f, Wag * 3.f));
 
 	if (Glow)
 	{

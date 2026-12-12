@@ -103,28 +103,64 @@ S = lambda x: math.sin(2 * math.pi * x)
 C = lambda x: math.cos(2 * math.pi * x)
 
 
+def keyed(t, keys):
+    """smooth interpolation through looping keys [(t, (values...)), ...] sorted by t in 0..1"""
+    n = len(keys)
+    for i in range(n):
+        t0, v0 = keys[i]
+        t1, v1 = keys[(i + 1) % n]
+        if i == n - 1:
+            t1 += 1.0
+        tt = t if t >= t0 else t + 1.0
+        if t0 <= tt <= t1:
+            u = (tt - t0) / max(t1 - t0, 1e-6)
+            u = u * u * (3 - 2 * u)
+            return [a + (b - a) * u for a, b in zip(v0, v1)]
+    return list(keys[0][1])
+
+
 def swim(t):
-    k = S(t)
-    # flutter kick from the hips: legs swing face-side/back-side (mesh forward axis); knees bend on the down-beat
+    # breaststroke, scuba style: pull -> breathe -> kick -> glide
+    # arms (absolute raise toward the head, swing toward the belly, elbow bend)
+    arm = keyed(t, [(0.00, (78, 14, 10)),     # glide: arms reaching ahead
+                    (0.22, (24, -30, 55)),    # pull: sweep out and down
+                    (0.38, (44, -62, 112)),   # hands come together under the chest
+                    (0.54, (78, 14, 10)),     # shoot forward again
+                    (0.99, (78, 14, 10))])
+    # legs (hip flex, knees out, knee bend, fin pointing)
+    leg = keyed(t, [(0.00, (0, 0, 5, 72)),      # glide: legs together and long
+                    (0.30, (0, 0, 5, 72)),
+                    (0.46, (-26, 30, 98, 22)),  # draw the heels up, knees out, fins flexed
+                    (0.60, (-4, 22, 6, 50)),    # kick: drive back and out
+                    (0.72, (0, 0, 5, 72)),      # snap together
+                    (0.99, (0, 0, 5, 72))])
+    hf, ab, kn, ft = leg
     legs = {
-        "LeftUpLeg": [(LEFT, 15 * k + 5)],
-        "RightUpLeg": [(LEFT, -15 * k + 5)],
-        "LeftLeg": [(LEFT, 6 + 15 * max(0.0, S(t - 0.15)))],
-        "RightLeg": [(LEFT, 6 + 15 * max(0.0, -S(t - 0.15)))],
-        # pointed toes so the fins trail in line with the legs
-        "LeftFoot": [(LEFT, 72 + 8 * S(t - 0.25))],
-        "RightFoot": [(LEFT, 72 - 8 * S(t - 0.25))],
+        "LeftUpLeg": [(LEFT, hf), (FWD, ab)],
+        "RightUpLeg": [(LEFT, hf), (FWD, -ab)],
+        "LeftLeg": [(LEFT, kn)],
+        "RightLeg": [(LEFT, kn)],
+        "LeftFoot": [(LEFT, ft), (UP, -ab * 0.6)],
+        "RightFoot": [(LEFT, ft), (UP, ab * 0.6)],
     }
+    raise_, swing, bend = arm
+    arms = {
+        "LeftArm": [(FWD, raise_), (LEFT, swing)],
+        "RightArm": [(FWD, -raise_), (LEFT, swing)],
+        "LeftForeArm": [(UP, -bend)],
+        "RightForeArm": [(UP, bend)],
+        "LeftHand": [(FWD, 10)],
+        "RightHand": [(FWD, -10)],
+    }
+    # head and chest lift a little on the pull (a breath), the hips dip on the kick
+    lift = keyed(t, [(0.0, (0,)), (0.3, (8,)), (0.5, (0,)), (0.99, (0,))])[0]
     body = {
-        "Spine": [(LEFT, 3 * S(t + 0.2))],
-        "Spine1": [(LEFT, 2 * S(t + 0.3))],
-        # prone: the head tilts back to look ahead
-        "Neck": [(LEFT, -35)],
-        "Head": [(LEFT, -28)],
+        "Hips": [(LEFT, -2 * lift / 8)],
+        "Spine": [(LEFT, -lift * 0.4)],
+        "Spine1": [(LEFT, -lift * 0.3)],
+        "Neck": [(LEFT, -33 - lift)],
+        "Head": [(LEFT, -26)],
     }
-    arms = arms_down(extra_l=12, extra_r=12, fwd_l=-12, fwd_r=-12)
-    arms["LeftForeArm"] = [(UP, -12)]
-    arms["RightForeArm"] = [(UP, 12)]
     return merge(legs, body, arms)
 
 
@@ -171,7 +207,7 @@ def aim(t):
 
 
 acts = {
-    "A_Diver_Swim": make_action("A_Diver_Swim", 30, swim),
+    "A_Diver_Swim": make_action("A_Diver_Swim", 54, swim),   # one breaststroke cycle: 1.8 s
     "A_Diver_Idle": make_action("A_Diver_Idle", 60, idle),
     "A_Diver_Aim": make_action("A_Diver_Aim", 10, aim),
 }
@@ -195,7 +231,7 @@ for name, act in acts.items():
     # lay the rig face-down for the preview (head toward +Y on screen-left)
     arm.rotation_euler = (math.radians(90), 0, 0)
     bpy.context.view_layer.update()
-    for f in ([0, 8, 15, 23] if name != "A_Diver_Aim" else [0]):
+    for f in ([0, 12, 20, 25, 32, 40] if name == "A_Diver_Swim" else [0, 8, 15, 23] if name != "A_Diver_Aim" else [0]):
         scene.frame_set(f)
         mn = Vector((1e9,) * 3); mx = Vector((-1e9,) * 3)
         dg = bpy.context.evaluated_depsgraph_get()

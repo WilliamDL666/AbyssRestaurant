@@ -151,6 +151,10 @@ void AAbyssHUD::DrawHUD()
 			static const TCHAR* Gpt[] = { TEXT("A_Panel"), TEXT("E_Panel"), TEXT("A_TankSlot"), TEXT("A_TankSlot_Locked"), TEXT("A_Btn_Gold"), TEXT("A_Btn_Teal"), TEXT("A_Btn_Red"),
 				TEXT("A_Tab_On"), TEXT("A_Tab_Off"), TEXT("B_Ticket"), TEXT("B_Upkeep"), TEXT("B_Guests"), TEXT("B_Research"), TEXT("B_Live"), TEXT("B_Expand"),
 				TEXT("B_Fish_Yellowtail"), TEXT("B_Fish_Tuna"), TEXT("B_Fish_Grouper"), TEXT("C_Bait"), TEXT("D_Card_Stew"), TEXT("D_Pot"), TEXT("D_Star_Prime"),
+				TEXT("Broth_0_Water"), TEXT("Broth_1_Kelp"), TEXT("Broth_2_Ready"), TEXT("Broth_3_Over"), TEXT("Greens_Wilted"), TEXT("Kelp_Fresh"), TEXT("Kelp_Soft"),
+				TEXT("Steak_0_Raw"), TEXT("Steak_0_Cooked"), TEXT("Steak_0_Burnt"), TEXT("Slice_0"), TEXT("Poach_0"),
+				TEXT("Steak_1_Raw"), TEXT("Steak_1_Cooked"), TEXT("Steak_1_Burnt"), TEXT("Slice_1"), TEXT("Poach_1"),
+				TEXT("Steak_2_Raw"), TEXT("Steak_2_Cooked"), TEXT("Steak_2_Burnt"), TEXT("Slice_2"), TEXT("Poach_2"),
 				TEXT("D_Flame_Low"), TEXT("D_Flame_Med"), TEXT("D_Flame_High"), TEXT("D_Flame_Off"), TEXT("D_Taste_Salty"), TEXT("D_Taste_Rich"), TEXT("D_Taste_Spicy"), TEXT("D_Taste_Fresh") };
 			for (const TCHAR* N : Gpt) UITex(N);
 			for (int32 i = 1; i < AbyssData::NumSeason; ++i) UITex(FString::Printf(TEXT("C_Sea_%d"), i));
@@ -581,6 +585,48 @@ void AAbyssHUD::DrawSummary(AAbyssGameMode* GM)
 	Row(TEXT("Earned tonight"), FString::Printf(TEXT("$%d"), GM->NightEarned), Gold);
 	Row(TEXT("Satisfaction"), FString::Printf(TEXT("%d%%"), FMath::RoundToInt(GM->Satisfaction * 100.f)), FLinearColor::White);
 
+	if (GM->LedgerActive())
+	{
+		const FLinearColor Sea(0.45f, 0.95f, 0.85f);
+		auto HC = [&](float V) { return V >= 70.f ? Green : V >= 40.f ? Gold : Red; };
+		auto Pct = [](float V) { return FString::FromInt(FMath::RoundToInt(V)) + TEXT("%"); };
+		const float LW = 400.f * S, LH = 330.f * S;
+		const float GX = FMath::Min(X + PW + 16.f * S, W - LW - 12.f * S), GY = Y + 10.f * S;
+		Panel(GX, GY, LW, LH, FLinearColor(0.01f, 0.05f, 0.07f, 0.88f));
+		Border(GX, GY, LW, LH, Sea, 2.f);
+		Text(LOCS("OCEAN LEDGER", "海洋账本"), GX + LW * 0.5f, GY + 10.f * S, 22.f, Sea, true);
+		float Y2 = GY + 44.f * S;
+		// reef health: this morning -> tomorrow
+		Text(LOCS("Reef health", "礁区健康"), GX + 16.f * S, Y2, 16.f, FLinearColor::White);
+		const FString RS = FString::FromInt(FMath::RoundToInt(GM->ReefDawn)) + TEXT("  ->  ") + FString::FromInt(FMath::RoundToInt(GM->ReefHealth));
+		Text(RS, GX + LW - 16.f * S, Y2, 16.f, HC(GM->ReefHealth), false, true);
+		Y2 += 22.f * S;
+		Panel(GX + 16.f * S, Y2, LW - 32.f * S, 8.f * S, FLinearColor(0.f, 0.f, 0.f, 0.5f));
+		Panel(GX + 16.f * S, Y2, (LW - 32.f * S) * FMath::Clamp(GM->ReefHealth / 100.f, 0.f, 1.f), 8.f * S, HC(GM->ReefHealth));
+		Y2 += 18.f * S;
+		Text(LOCS("stock: morning  >  after catch  >  tomorrow", "存量：清晨  >  捕后  >  明早"), GX + 16.f * S, Y2, 12.f, Muted);
+		Y2 += 20.f * S;
+		for (int32 i = 0; i < AbyssData::NumFish; ++i)
+		{
+			Panel(GX + 16.f * S, Y2 + 6.f * S, 9.f * S, 9.f * S, FishColor(i));
+			Text(AbyssData::Fish((EFishType)i).Name, GX + 32.f * S, Y2, 16.f, FLinearColor::White);
+			const FString St = Pct(GM->PopDawn[i]) + TEXT("  >  ") + Pct(GM->PopCaught[i]) + TEXT("  >  ") + Pct(GM->Pop[i]);
+			Text(St, GX + LW - 16.f * S, Y2, 15.f, HC(GM->Pop[i]), false, true);
+			Y2 += 20.f * S;
+			FString Det = FString(LOCS("kept ", "留下 ")) + FString::FromInt(GM->DayKept[i]) + LOCS("   released ", "   放生 ") + FString::FromInt(GM->DayReleased[i])
+				+ LOCS("   quota ", "   配额 ") + FString::FromInt(GM->Quota(i));
+			if (GM->IsClosed(i)) Det += LOCS("   CLOSED tomorrow", "   明天禁捕");
+			Text(Det, GX + 32.f * S, Y2, 12.f, GM->DayKept[i] > GM->Quota(i) ? Gold : Muted);
+			Y2 += 24.f * S;
+		}
+		FString Goal;
+		GM->OceanGoal(Goal);
+		Text(Goal, GX + 16.f * S, Y2, 13.f, GM->bGoalMetToday ? Green : Red);
+		Text(GM->bGoalMetToday ? LOCS("MET  +3", "达成 +3") : LOCS("MISSED", "未达成"), GX + LW - 16.f * S, Y2 + 18.f * S, 13.f, GM->bGoalMetToday ? Green : Red, false, true);
+		Y2 += 38.f * S;
+		Text(FString(LOCS("Ocean credit  +", "海洋信用  +")) + FString::FromInt(GM->CreditToday) + LOCS("   (total ", "   （共 ") + FString::FromInt(GM->OceanCredit) + LOCS(")", "）"), GX + 16.f * S, Y2, 15.f, Gold);
+	}
+
 
 	// upgrade cards
 	struct FUp { const TCHAR* Key; const TCHAR* Name; const TCHAR* Img; int32 Lvl; int32 Cost; int32 Max; };
@@ -634,7 +680,69 @@ void AAbyssHUD::DrawObjectives(AAbyssGameMode* GM)
 		Objective(0, FString::Printf(TEXT("Catch fish for tonight  (%d/%d)"), Cargo, AAbyssGameMode::CargoCapacity), Cargo >= 6);
 		Objective(1, FString::Printf(TEXT("Find a Rare Grouper near the trench  (%d/1)"), GM->bGrouperFoundToday ? 1 : 0), GM->bGrouperFoundToday);
 		Objective(2, TEXT("Dive out [E] and use the net on yellowtail"), GM->Stock[0] > 0);
-		Objective(3, TEXT("Return to the docking bay  [E]"), false);
+		if (GM->LedgerActive())
+		{
+			FString Goal;
+			const bool bGoal = GM->OceanGoal(Goal);
+			Objective(3, Goal, bGoal);
+		}
+		else Objective(3, TEXT("Return to the docking bay  [E]"), false);
+	}
+
+	if (!GM->LedgerActive()) return;
+	const float W = Canvas->ClipX, H = Canvas->ClipY;
+	const FLinearColor Sea(0.45f, 0.95f, 0.85f);
+	auto HealthColor = [&](float V) { return V >= 70.f ? Green : V >= 40.f ? Gold : Red; };
+
+	// --- ocean ledger (left, under the objectives): reef health + every species' stock and today's quota
+	{
+		const float X = 20.f * S, Y = 240.f * S, PW = 330.f * S, PH = 132.f * S;
+		Panel(X, Y, PW, PH, FLinearColor(0.01f, 0.05f, 0.07f, 0.72f));
+		Border(X, Y, PW, PH, FLinearColor(0.45f, 0.95f, 0.85f, 0.6f), 1.5f);
+		Text(LOCS("OCEAN LEDGER", "海洋账本"), X + 12.f * S, Y + 8.f * S, 15.f, Sea);
+		Text(FString(LOCS("Credit ", "海洋信用 ")) + FString::FromInt(GM->OceanCredit), X + PW - 12.f * S, Y + 8.f * S, 13.f, Gold, false, true);
+		const float RH = GM->ReefHealth;
+		Text(FString(LOCS("Reef health ", "礁区健康 ")) + FString::FromInt(FMath::RoundToInt(RH)), X + 12.f * S, Y + 32.f * S, 13.f, FLinearColor::White);
+		Panel(X + 140.f * S, Y + 37.f * S, 175.f * S, 9.f * S, FLinearColor(0.f, 0.f, 0.f, 0.5f));
+		Panel(X + 140.f * S, Y + 37.f * S, 175.f * S * FMath::Clamp(RH / 100.f, 0.f, 1.f), 9.f * S, HealthColor(RH));
+		for (int32 i = 0; i < AbyssData::NumFish; ++i)
+		{
+			const float RY = Y + (58.f + i * 23.f) * S;
+			const float P = GM->Pop[i];
+			Panel(X + 12.f * S, RY + 5.f * S, 8.f * S, 8.f * S, FishColor(i));
+			Text(AbyssData::Fish((EFishType)i).Name, X + 26.f * S, RY, 13.f, FLinearColor::White);
+			Text(FString(LOCS("stock ", "存量 ")) + FString::FromInt(FMath::RoundToInt(P)) + TEXT("%"), X + 120.f * S, RY, 13.f, HealthColor(P));
+			if (GM->IsClosed(i))
+			{
+				Text(LOCS("CLOSED - release only", "禁捕 - 只能放生"), X + 205.f * S, RY, 13.f, Red);
+			}
+			else
+			{
+				const int32 Q = GM->Quota(i), K = GM->DayKept[i];
+				Text(FString(LOCS("kept ", "今日 ")) + FString::FromInt(K) + TEXT(" / ") + FString::FromInt(Q), X + 205.f * S, RY, 13.f, K > Q ? Red : K == Q ? Gold : FLinearColor(0.8f, 0.9f, 1.f));
+			}
+		}
+	}
+
+	// --- a fish just landed alive: it can still be let go
+	if (GM->Pending.Num() > 0)
+	{
+		const AAbyssGameMode::FPendingRelease& P = GM->Pending.Last();
+		FString L1 = FString(LOCS("[R] Release  ", "[R] 放生  ")) + AbyssLoc::Translate(AbyssData::Fish(P.Type).Name) + TEXT(" - ") + AAbyssGameMode::SizeName(P.Size);
+		FString L2;
+		if (P.bOver) L2 = LOCS("Over today's quota - releasing it gives back 3 reef health", "超出今日配额 - 放生可退回 3 点礁区健康");
+		else if (P.Size == 0) L2 = LOCS("A juvenile has not bred yet - release for +2 ocean credit", "幼鱼还没繁殖过 - 放生得 2 点海洋信用");
+		else if (P.Size == 2) L2 = LOCS("Carrying eggs - release for +2 ocean credit", "正怀着卵 - 放生得 2 点海洋信用");
+		else L2 = LOCS("Keep it, or let it go to rebuild the stock", "留下，或者放生补回种群");
+		if (!P.bCalm) L2 += LOCS("  (stressed: half survive)", "（受过惊：存活率减半）");
+		const float PW = FMath::Max(TextW(L1, 22.f), TextW(L2, 14.f)) + 60.f * S, PH = 70.f * S;
+		const float PX = W * 0.5f - PW * 0.5f, PY = H * 0.6f;
+		const float Left = 1.f - P.Time / AAbyssGameMode::ReleaseWindow;
+		Panel(PX, PY, PW, PH, FLinearColor(0.01f, 0.06f, 0.06f, 0.8f));
+		Border(PX, PY, PW, PH, Sea, 2.f);
+		Panel(PX, PY + PH - 4.f * S, PW * FMath::Clamp(Left, 0.f, 1.f), 4.f * S, Sea);
+		Text(L1, W * 0.5f, PY + 9.f * S, 22.f, Sea, true);
+		Text(L2, W * 0.5f, PY + 40.f * S, 14.f, P.bOver ? Gold : FLinearColor(0.85f, 0.95f, 1.f), true);
 	}
 
 }
@@ -854,6 +962,16 @@ void AAbyssHUD::DrawFishTag(ACatchableFish* F, const FVector& From, bool bDiver,
 		const FString Label = FString::Printf(TEXT("%s %s"), *AbyssLoc::Translate(AbyssData::MethodName(Method)), bOk ? LOCS("OK", "可用") : LOCS("NO", "不行"));
 		Text(Label, MX, TY + 47 * S, 11.f, bOk ? Green : FLinearColor(1.f, 0.4f, 0.3f, 0.8f));
 		MX += TextW(Label, 11.f) + 10.f * S;
+	}
+	if (const AAbyssGameMode* GMT = AAbyssGameMode::Get(this))
+	{
+		if (GMT->LedgerActive())
+		{
+			const int32 Fi = (int32)F->Type;
+			FString SL = FString(AAbyssGameMode::SizeName(F->Size)) + TEXT("   ") + LOCS("stock ", "存量 ") + FString::FromInt(FMath::RoundToInt(GMT->Pop[Fi])) + TEXT("%");
+			if (GMT->IsClosed(Fi)) SL += LOCS("   CLOSED", "   禁捕");
+			Text(SL, TL, TY + 62 * S, 11.f, GMT->IsClosed(Fi) ? Red : F->Size == 1 ? FLinearColor(0.8f, 0.9f, 1.f) : FLinearColor(0.45f, 0.95f, 0.85f));
+		}
 	}
 
 	float LY = Y1 + 10 * S;
@@ -1277,8 +1395,26 @@ void AAbyssHUD::DrawEnding(AAbyssGameMode* GM)
 		const float Ang = Sweep - k * 0.04f;
 		Line(CX, CY, CX + FMath::Cos(Ang) * R, CY + FMath::Sin(Ang) * R, FLinearColor(0.35f, 0.95f, 1.f, 0.5f * A * (1.f - k / 16.f)), 2.f);
 	}
-	// the contact: huge and getting bigger
-	if (T > 1.5f)
+	// the contact: what rises depends on the reef the player leaves behind
+	const float Reef = GM->ReefHealth;
+	const int32 EndKind = Reef >= 70.f ? 0 : Reef >= 40.f ? 1 : 2;
+	if (T > 1.5f && EndKind == 0)
+	{
+		const float Grow = FMath::Clamp((T - 1.5f) * 0.4f, 0.f, 1.f);
+		const float Pulse = 0.6f + 0.4f * FMath::Sin(T * 3.f);
+		const FVector2D B(CX + R * 0.3f, CY - R * 0.35f);
+		Disc(B.X, B.Y, (30.f + 80.f * Grow) * S, FLinearColor(0.2f, 1.f, 0.6f, 0.3f * Pulse), 40);
+		Disc(B.X, B.Y, (14.f + 30.f * Grow) * S, FLinearColor(0.35f, 1.f, 0.7f, 0.9f), 24);
+		Text(LOCS("SONAR CONTACT: WHALE SHARK", "声呐目标：鲸鲨"), CX, CY + R + 30.f * S, 26.f, FLinearColor(0.45f, 1.f, 0.75f, Pulse), true);
+		Text(LOCS("The reef is healthy enough for it to come back", "礁区够健康，它回来了"), CX, CY + R + 66.f * S, 20.f, FLinearColor(0.7f, 1.f, 0.85f, 0.9f), true);
+	}
+	else if (T > 1.5f && EndKind == 2)
+	{
+		const float Pulse = 0.5f + 0.5f * FMath::Sin(T * 2.f);
+		Text(LOCS("SONAR: NO CONTACT", "声呐：无目标"), CX, CY + R + 30.f * S, 26.f, FLinearColor(0.6f, 0.7f, 0.8f, Pulse), true);
+		Text(FString(LOCS("Only an empty echo. Reef health ", "只剩空荡的回声。礁区健康 ")) + FString::FromInt(FMath::RoundToInt(Reef)), CX, CY + R + 66.f * S, 20.f, FLinearColor(1.f, 0.6f, 0.5f, 0.9f), true);
+	}
+	else if (T > 1.5f)
 	{
 		const float Grow = FMath::Clamp((T - 1.5f) * 0.4f, 0.f, 1.f);
 		const float Pulse = 0.6f + 0.4f * FMath::Sin(T * 5.f);
@@ -1286,7 +1422,7 @@ void AAbyssHUD::DrawEnding(AAbyssGameMode* GM)
 		Disc(B.X, B.Y, (30.f + 80.f * Grow) * S, FLinearColor(1.f, 0.15f, 0.1f, 0.35f * Pulse), 40);
 		Disc(B.X, B.Y, (14.f + 30.f * Grow) * S, FLinearColor(1.f, 0.25f, 0.15f, 0.9f), 24);
 		Text(TEXT("SONAR CONTACT: UNKNOWN"), CX, CY + R + 30.f * S, 26.f, FLinearColor(1.f, 0.35f, 0.3f, Pulse), true);
-		Text(TEXT("Massive signal  -  312 m  -  rising"), CX, CY + R + 66.f * S, 20.f, FLinearColor(1.f, 0.6f, 0.5f, 0.9f), true);
+		Text(LOCS("A huge shadow passes the reef... and is gone", "一个巨大的影子掠过礁区……又消失了"), CX, CY + R + 66.f * S, 20.f, FLinearColor(1.f, 0.6f, 0.5f, 0.9f), true);
 	}
 	Tex(UITex(TEXT("H_Frame")), -W * 0.06f, -H * 0.08f, W * 1.12f, H * 1.16f, FLinearColor(1.f, 1.f, 1.f, 0.75f * A));
 	if (T > 3.5f)
@@ -1358,9 +1494,10 @@ namespace
 		switch (I.Kind)
 		{
 		case ECItem::Fillet:  return FString::Printf(TEXT("Fillet_%d"), FMath::Clamp((int32)I.Fish, 0, 2));
-		case ECItem::Sashimi: return TEXT("Ing_1");
-		case ECItem::Steak:   return TEXT("Steak_Raw");
-		case ECItem::Cooked:  return I.bBurnt ? TEXT("Steak_Burnt") : TEXT("Steak_Cooked");
+		// every stage of a fish is drawn from the same piece of that fish (Scripts: SourceArt/Food/ui/UI_Steak_N_*, UI_Slice_N)
+		case ECItem::Sashimi: return FString::Printf(TEXT("Slice_%d"), FMath::Clamp((int32)I.Fish, 0, 2));
+		case ECItem::Steak:   return FString::Printf(TEXT("Steak_%d_Raw"), FMath::Clamp((int32)I.Fish, 0, 2));
+		case ECItem::Cooked:  return FString::Printf(TEXT("Steak_%d_"), FMath::Clamp((int32)I.Fish, 0, 2)) + (I.bBurnt ? TEXT("Burnt") : TEXT("Cooked"));
 		case ECItem::Rice:    return TEXT("Ing_0");
 		case ECItem::Lemon:   return TEXT("Ing_3");
 		case ECItem::Greens:  return TEXT("Ing_4");
@@ -1371,23 +1508,42 @@ namespace
 		default:              return TEXT("");
 		}
 	}
-	float CounterItemAspect(const FCItem& I)
+	float TexAspect(UTexture2D* T, float Fallback = 1.f)
 	{
-		return I.Kind == ECItem::Fillet ? 3.2f : (I.Kind == ECItem::Steak || I.Kind == ECItem::Cooked) ? 2.f : 1.f;
+		return T && T->GetSizeY() > 0 ? (float)T->GetSizeX() / T->GetSizeY() : Fallback;
 	}
 	FLinearColor CounterItemTint(const FCItem& I)
 	{
-		// grouper flesh is white
-		if (I.Fish == 2 && (I.Kind == ECItem::Steak || I.Kind == ECItem::Sashimi)) return FLinearColor(1.15f, 1.05f, 1.f, 1.f);
 		return FLinearColor::White;
 	}
+}
+
+void AAbyssHUD::TexFit(UTexture2D* T, const FVector2D& C, float Size, const FLinearColor& Tint, float SquashY, float MaxH)
+{
+	if (!T) return;
+	const float A = TexAspect(T);
+	float Wd = Size, Ht = Size / A;
+	if (MaxH > 0.f && Ht > MaxH) { Ht = MaxH; Wd = Ht * A; }
+	Ht *= SquashY;
+	Tex(T, C.X - Wd * 0.5f, C.Y - Ht * 0.5f, Wd, Ht, Tint);
+}
+
+void AAbyssHUD::Arrow(float X, float Y, float Size, const FLinearColor& C)
+{
+	// a fat arrow pointing down at (X, Y)
+	FCanvasTriangleItem T(FVector2D(X, Y), FVector2D(X - Size * 0.6f, Y - Size * 0.7f), FVector2D(X + Size * 0.6f, Y - Size * 0.7f), GWhiteTexture);
+	T.SetColor(C);
+	T.BlendMode = SE_BLEND_Translucent;
+	Canvas->DrawItem(T);
+	Panel(X - Size * 0.22f, Y - Size * 1.3f, Size * 0.44f, Size * 0.62f, C);
 }
 
 void AAbyssHUD::DrawCounterItem(const FCItem& I, const FVector2D& C, float Size, float Alpha, float MaxW)
 {
 	if (!I.IsValid()) return;
-	const float A = CounterItemAspect(I);
+	const float A = TexAspect(UITex(CounterItemTex(I)), I.Kind == ECItem::Fillet ? 3.2f : 1.f);
 	float Wd = A >= 1.f ? Size * FMath::Min(A, 1.8f) : Size;
+	if (I.Kind == ECItem::Steak || I.Kind == ECItem::Cooked) Wd = Size * 1.15f;   // steak blocks are chunky, not long
 	if (MaxW > 0.f) Wd = FMath::Min(Wd, MaxW);
 	const float Ht = Wd / A;
 	FLinearColor T = CounterItemTint(I);
@@ -1414,7 +1570,7 @@ void AAbyssHUD::DrawCounter(AAbyssGameMode* GM, ARestaurantDome* Dome)
 	for (int32 b = 0; b < 10; ++b)
 	{
 		const float T = b / 9.f;
-		Panel(0.f, b * H * 0.1f, W, H * 0.1f + 1.f, FLinearColor(FMath::Lerp(0.05f, 0.02f, T), FMath::Lerp(0.03f, 0.05f, T), FMath::Lerp(0.16f, 0.12f, T), FMath::Lerp(0.25f, 0.6f, T)));
+		Panel(0.f, b * H * 0.1f, W, H * 0.1f + 1.f, FLinearColor(FMath::Lerp(0.05f, 0.02f, T), FMath::Lerp(0.03f, 0.05f, T), FMath::Lerp(0.16f, 0.12f, T), FMath::Lerp(0.42f, 0.66f, T)));
 	}
 	if (L.Origin.X > 0.f) Panel(0.f, L.Origin.Y + 420.f * U, W, H, FLinearColor(0.03f, 0.05f, 0.12f, 1.f));
 
@@ -1509,9 +1665,20 @@ void AAbyssHUD::DrawCounter(AAbyssGameMode* GM, ARestaurantDome* Dome)
 		const float Ft = FMath::Clamp(P.FlipT / 0.32f, 0.f, 1.f);
 		const float Toss = FMath::Sin(Ft * PI) * 46.f * U;
 		const float Squash = Ft < 1.f ? FMath::Max(0.12f, FMath::Abs(FMath::Cos(Ft * PI))) : 1.f;
-		if (Ft >= 1.f) DrawCounterItem(P.Item, C, SW, 1.f - Cooked);
-		const FLinearColor BT(FMath::Lerp(1.f, 0.25f, Burn), FMath::Lerp(1.f, 0.2f, Burn), FMath::Lerp(1.f, 0.18f, Burn), Ft < 1.f ? 1.f : Cooked);
-		Tex(UITex(Ft < 1.f && Cooked < 0.5f ? TEXT("Steak_Raw") : TEXT("Steak_Cooked")), C.X - SW * 0.5f, C.Y - SW * 0.25f * Squash - Toss, SW, SW * 0.5f * Squash, BT);
+		{
+			// the same steak all the way: raw -> seared crust -> charred, cross-fading as it cooks.
+			// Before the flip you see the top (still raw), after the flip the seared side.
+			const int32 Fi = FMath::Clamp((int32)P.Item.Fish, 0, 2);
+			UTexture2D* TRaw = UITex(FString::Printf(TEXT("Steak_%d_Raw"), Fi));
+			UTexture2D* TCook = UITex(FString::Printf(TEXT("Steak_%d_Cooked"), Fi));
+			UTexture2D* TBurn = UITex(FString::Printf(TEXT("Steak_%d_Burnt"), Fi));
+			const float Shown = P.bFlipped ? Cooked : Cooked * 0.35f;   // the top only browns at the edges until it is turned
+			const FVector2D SC(C.X, C.Y - Toss - 4.f * U);
+			const float SWd = L.PanR * 1.05f;
+			TexFit(TRaw, SC, SWd, FLinearColor::White, Squash, L.PanR * 0.9f);
+			if (Shown > 0.f) TexFit(TCook, SC, SWd, FLinearColor(1.f, 1.f, 1.f, Shown), Squash, L.PanR * 0.9f);
+			if (Burn > 0.f) TexFit(TBurn, SC, SWd, FLinearColor(1.f, 1.f, 1.f, Burn), Squash, L.PanR * 0.9f);
+		}
 		if (L.InPan(i, M) && !K.Drag.IsValid()) Circle(C.X, C.Y, L.PanR * 0.85f, FLinearColor(1.f, 0.9f, 0.6f, 0.35f + 0.15f * FMath::Sin(Time * 7.f)), 2.5f, 36);
 		for (int32 s = 0; s < 6; ++s)
 		{
@@ -1565,17 +1732,58 @@ void AAbyssHUD::DrawCounter(AAbyssGameMode* GM, ARestaurantDome* Dome)
 		const float PS = L.PotR * 2.75f;
 		Tex(UITex(TEXT("D_Pot")), C.X - PS * 0.5f, C.Y - PS * 0.5f, PS, PS);
 		const bool bDragLadle = K.bDragFromPot && FVector2D::Distance(M, K.DownAt) >= 8.f * U;
-		const FVector2D Mouth = C + FVector2D(0.f, -L.PotR * 0.3f);
+		const FVector2D Mouth = C + FVector2D(0.f, -L.PotR * 0.18f);
+		{
+			// the surface of the broth: water -> kelp stock -> golden stew -> murky when overcooked
+			const float BW = L.PotR * 1.86f, BH = L.PotR * 1.0f;   // the mouth of D_Pot (seen from above-ish)
+			float Stage = 0.f;   // 0 water, 1 kelp stock, 2 ready, 3 overcooked
+			if (Po.Has(ECItem::Kelp))
+			{
+				const float T = Po.T;
+				Stage = T < FCPot::FishAt ? FMath::Clamp(T / FCPot::FishAt, 0.f, 1.f)
+					: T < FCPot::ReadyAt ? 1.f + (T - FCPot::FishAt) / (FCPot::ReadyAt - FCPot::FishAt)
+					: 2.f + FMath::Clamp((T - (FCPot::MushyAt - 1.5f)) / 2.5f, 0.f, 1.f);
+				// without fish and greens it never becomes a stew
+				if (!Po.Has(ECItem::Sashimi)) Stage = FMath::Min(Stage, 1.f);
+			}
+			static const TCHAR* Broth[] = { TEXT("Broth_0_Water"), TEXT("Broth_1_Kelp"), TEXT("Broth_2_Ready"), TEXT("Broth_3_Over") };
+			const int32 S0 = FMath::Clamp(FMath::FloorToInt(Stage), 0, 3), S1 = FMath::Min(S0 + 1, 3);
+			const float SF = Stage - S0;
+			const float Ripple = 1.f + 0.012f * FMath::Sin(Time * 3.f);
+			const FVector2D BC = Mouth + FVector2D(0.f, 2.f * U);
+			Tex(UITex(Broth[S0]), BC.X - BW * 0.5f * Ripple, BC.Y - BH * 0.5f, BW * Ripple, BH, FLinearColor(1.f, 1.f, 1.f, bDragLadle ? 0.7f : 1.f));
+			if (SF > 0.01f && S1 != S0) Tex(UITex(Broth[S1]), BC.X - BW * 0.5f * Ripple, BC.Y - BH * 0.5f, BW * Ripple, BH, FLinearColor(1.f, 1.f, 1.f, SF * (bDragLadle ? 0.7f : 1.f)));
+		}
 		if (Po.Busy())
 		{
-			// what is in there so far
-			int32 n = 0;
-			for (ECItem It : Po.Added)
+			// what is in there: each piece cooks from the moment it went in - kelp softens, the fish turns opaque,
+			// the greens wilt - and everything sinks a little deeper as it simmers
+			const bool bOver = Po.T >= FCPot::MushyAt - 1.5f;
+			for (int32 n = 0; n < Po.Added.Num(); ++n)
 			{
-				FCItem Shown; Shown.Kind = It; Shown.Fish = 0;
-				const float A = Time * 0.5f + n * 2.1f;
-				DrawCounterItem(Shown, Mouth + FVector2D(FMath::Cos(A) * L.PotR * 0.36f, FMath::Sin(A) * L.PotR * 0.12f), 44.f * U, bDragLadle ? 0.5f : 0.95f);
-				++n;
+				const ECItem It = Po.Added[n];
+				const float Age = Po.AddedT.IsValidIndex(n) ? Po.T - Po.AddedT[n] : 10.f;
+				const float A = Time * 0.45f + n * 2.1f;
+				const float Sink = FMath::Clamp(Age / 6.f, 0.f, 1.f);
+				const FVector2D At = Mouth + FVector2D(FMath::Cos(A) * L.PotR * 0.38f, FMath::Sin(A) * L.PotR * 0.1f + Sink * 6.f * U + FMath::Sin(Time * 2.2f + n) * 2.f * U);
+				const float Fade = (bDragLadle ? 0.5f : 1.f) * (1.f - 0.25f * Sink);
+				auto Cross = [&](const TCHAR* From, const TCHAR* To, float Over, float Sz)
+				{
+					const float K2 = FMath::Clamp(Age / Over, 0.f, 1.f);
+					TexFit(UITex(From), At, Sz, FLinearColor(1.f, 1.f, 1.f, Fade * (1.f - K2)));
+					TexFit(UITex(To), At, Sz, FLinearColor(1.f, 1.f, 1.f, Fade * K2));
+				};
+				if (It == ECItem::Kelp) Cross(TEXT("Kelp_Fresh"), TEXT("Kelp_Soft"), 4.f, 62.f * U);
+				else if (It == ECItem::Greens) Cross(TEXT("Ing_4"), TEXT("Greens_Wilted"), 3.5f, 46.f * U);
+				else if (It == ECItem::Sashimi)
+				{
+					const int32 Fi = FMath::Clamp((int32)Po.Fish.Fish, 0, 2);
+					Cross(*FString::Printf(TEXT("Slice_%d"), Fi), *FString::Printf(TEXT("Poach_%d"), Fi), 4.5f, 54.f * U);
+					// left too long it falls apart into flakes
+					if (bOver)
+						for (int32 f = 0; f < 4; ++f)
+							TexFit(UITex(FString::Printf(TEXT("Poach_%d"), Fi)), Mouth + FVector2D(FMath::Cos(A * 1.3f + f * 1.6f) * L.PotR * 0.5f, FMath::Sin(A + f) * L.PotR * 0.12f), 20.f * U, FLinearColor(1.f, 1.f, 1.f, 0.8f * Fade));
+				}
 			}
 			// simmer: lazy bubbles on low, a rolling boil on high
 			const int32 NB = 5 + K.Heat[1] * 5;
@@ -1675,7 +1883,7 @@ void AAbyssHUD::DrawCounter(AAbyssGameMode* GM, ARestaurantDome* Dome)
 		for (const FCPlateItem& Pi : K.Plate)
 		{
 			const float Pop = 1.f + 0.5f * FMath::Square(FMath::Max(0.f, 1.f - Pi.Age / 0.2f));
-			DrawCounterItem(Pi.Item, L.Plate + FVector2D(Pi.Off.X * PR, Pi.Off.Y * PR * 0.56f), 66.f * U * Pop);
+			DrawCounterItem(Pi.Item, L.Plate + FVector2D(Pi.Off.X * PR * 0.8f, Pi.Off.Y * PR * 0.5f), 54.f * U * Pop);
 		}
 		if (K.Plate.Num() == 0) Text(TEXT("Plate"), L.Plate.X, L.Plate.Y - 10.f * U, 18.f, FLinearColor(0.45f, 0.45f, 0.5f, 0.8f), true);
 		const bool bHover = L.InBell(M);
@@ -1695,8 +1903,13 @@ void AAbyssHUD::DrawCounter(AAbyssGameMode* GM, ARestaurantDome* Dome)
 
 	// --- ingredient tiles
 	{
-		Panel(L.BarPos.X, L.BarPos.Y, L.BarSize.X, L.BarSize.Y, FLinearColor(0.04f, 0.08f, 0.16f, 0.85f));
-		Border(L.BarPos.X, L.BarPos.Y, L.BarSize.X, L.BarSize.Y, FLinearColor(0.9f, 0.68f, 0.3f, 1.f), 3.f);
+		const FVector2D BP = L.BarPos, BS = L.BarSize + FVector2D(0.f, 16.f * U);
+		Panel(BP.X - 6.f * U, BP.Y - 6.f * U, BS.X + 12.f * U, BS.Y + 12.f * U, FLinearColor(0.f, 0.f, 0.f, 0.35f));
+		Panel(BP.X, BP.Y, BS.X, BS.Y, FLinearColor(0.2f, 0.11f, 0.05f, 0.97f));
+		Panel(BP.X + 6.f * U, BP.Y + 6.f * U, BS.X - 12.f * U, BS.Y - 12.f * U, FLinearColor(0.3f, 0.17f, 0.08f, 0.97f));
+		for (int32 g = 0; g < 6; ++g) Panel(BP.X + 6.f * U, BP.Y + (20.f + g * 22.f) * U, BS.X - 12.f * U, 1.f * U, FLinearColor(0.2f, 0.1f, 0.04f, 0.5f));   // wood grain
+		Border(BP.X, BP.Y, BS.X, BS.Y, FLinearColor(0.95f, 0.74f, 0.32f, 1.f), 3.f);
+		Border(BP.X + 6.f * U, BP.Y + 6.f * U, BS.X - 12.f * U, BS.Y - 12.f * U, FLinearColor(0.95f, 0.74f, 0.32f, 0.35f), 1.f);
 	}
 	for (int32 i = 0; i < 9; ++i)
 	{
@@ -1723,6 +1936,10 @@ void AAbyssHUD::DrawCounter(AAbyssGameMode* GM, ARestaurantDome* Dome)
 				Star(SP.X + 24.f * U, SP.Y + 19.f * U - Lift, 20.f * U);
 				Text(FString::Printf(TEXT("PRIME x%d"), Pr), SP.X + 38.f * U, SP.Y + 8.f * U - Lift, 14.f, FLinearColor(0.25f, 0.13f, 0.02f));
 			}
+		}
+		{
+			static const TCHAR* Short[] = { TEXT("Yellowtail"), TEXT("Tuna"), TEXT("Grouper"), TEXT("Rice"), TEXT("Lemon"), TEXT("Greens"), TEXT("Kelp"), TEXT("Wasabi"), TEXT("Sesame") };
+			Text(Short[i], SP.X + TS * 0.5f, SP.Y + TS * 0.93f, 13.f, bEmpty ? FLinearColor(0.6f, 0.55f, 0.5f) : FLinearColor(1.f, 0.9f, 0.68f), true);
 		}
 		if (bHover)
 		{
@@ -1778,7 +1995,7 @@ void AAbyssHUD::DrawCounter(AAbyssGameMode* GM, ARestaurantDome* Dome)
 			switch ((EIngredient)N.Key)
 			{
 			case EIngredient::FishSlice: Shown.Kind = ECItem::Sashimi; Shown.Fish = (int8)R.Fish; break;
-			case EIngredient::Steak:     Shown.Kind = ECItem::Cooked; break;
+			case EIngredient::Steak:     Shown.Kind = ECItem::Cooked; Shown.Fish = (int8)FMath::Max(0, R.Fish); break;
 			case EIngredient::Rice:      Shown.Kind = ECItem::Rice; break;
 			case EIngredient::Lemon:     Shown.Kind = ECItem::Lemon; break;
 			case EIngredient::Greens:    Shown.Kind = ECItem::Greens; break;
@@ -1858,11 +2075,7 @@ void AAbyssHUD::DrawCounter(AAbyssGameMode* GM, ARestaurantDome* Dome)
 		Text(bOpenNow ? TEXT("OPEN") : TEXT("CLOSED"), L.SignPos.X + L.SignSize.X * 0.5f, L.SignPos.Y + (bOpenNow ? L.SignSize.Y * 0.56f : 24.f * U) - 20.f * U, 34.f, FLinearColor(1.f, 0.9f, 0.62f), true);
 	}
 
-	const float TipY = L.TicketPos[0].Y + L.TicketSize.Y + 14.f * U;
-	Panel(W * 0.5f - 430.f * U, TipY - 4.f * U, 860.f * U, 30.f * U, FLinearColor(0.02f, 0.04f, 0.1f, 0.78f));
-	Border(W * 0.5f - 430.f * U, TipY - 4.f * U, 860.f * U, 30.f * U, FLinearColor(0.9f, 0.68f, 0.3f, 0.6f), 1.5f);
-	Text(ActiveR && *ActiveR->Focus ? FString::Printf(TEXT("%s  -  %s"), *AbyssLoc::Translate(ActiveR->Name), *AbyssLoc::Translate(ActiveR->Focus)) : FString(TEXT("Drag ingredients   |   drag the knife down the gold lines   |   knobs set the heat   |   ring the bell to serve")),
-		W * 0.5f, TipY, 18.f, FLinearColor(1.f, 0.92f, 0.7f, 1.f), true);
+	DrawCookGuide(GM, Dome, L, L.TicketPos[0].Y + L.TicketSize.Y + 12.f * U);
 
 	// cut flash on the board
 	if (K.BoardFlash > 0.f)
@@ -1877,9 +2090,9 @@ void AAbyssHUD::DrawCounter(AAbyssGameMode* GM, ARestaurantDome* Dome)
 		if (K.Drag.Kind == ECItem::Fillet && !K.Board.IsValid())
 			Border(L.Board.Min.X, L.Board.Min.Y, L.Board.Max.X - L.Board.Min.X, L.Board.Max.Y - L.Board.Min.Y, FLinearColor(0.5f, 1.f, 0.55f, L.InBoard(M) ? 1.f : Pu), L.InBoard(M) ? 5.f : 3.f);
 		if (K.Drag.Kind == ECItem::Kelp || K.Drag.Kind == ECItem::Sashimi || K.Drag.Kind == ECItem::Greens)
-			Circle(L.Pot.X, L.Pot.Y - L.PotR * 0.3f, L.PotR * 0.62f, FLinearColor(0.5f, 1.f, 0.55f, L.InPot(M) ? 1.f : Pu), L.InPot(M) ? 5.f : 3.f, 40);
+			Circle(L.Pot.X, L.Pot.Y - L.PotR * 0.18f, L.PotR * 0.62f, FLinearColor(0.5f, 1.f, 0.55f, L.InPot(M) ? 1.f : Pu), L.InPot(M) ? 5.f : 3.f, 40);
 	}
-	if (K.PotSplash > 0.f) Circle(L.Pot.X, L.Pot.Y - L.PotR * 0.3f, L.PotR * (0.3f + 0.5f * (1.f - K.PotSplash)), FLinearColor(0.8f, 0.95f, 1.f, 0.8f * K.PotSplash), 3.f, 36);
+	if (K.PotSplash > 0.f) Circle(L.Pot.X, L.Pot.Y - L.PotR * 0.18f, L.PotR * (0.3f + 0.5f * (1.f - K.PotSplash)), FLinearColor(0.8f, 0.95f, 1.f, 0.8f * K.PotSplash), 3.f, 36);
 	// something dropped nowhere glides back to where it came from
 	if (K.Fly.IsValid() && K.FlyT < 1.f)
 	{
@@ -1945,5 +2158,251 @@ void AAbyssHUD::DrawCounter(AAbyssGameMode* GM, ARestaurantDome* Dome)
 			}
 		}
 		Text(TEXT("click anywhere to close"), PX + PW * 0.5f, PY + PH - 54.f * U, 16.f, Muted, true);
+	}
+}
+
+
+// ---------------------------------------------------------------- cooking coach
+// Works out the next thing to do for the selected ticket and shows it: a row of step chips under the tickets
+// (done / now / later), and on the counter a ghost of the ingredient gliding from where to take it to where it goes,
+// or a bouncing arrow on what to click. The demo plays in the tutorial and on the first days; the chips always.
+void AAbyssHUD::DrawCookGuide(AAbyssGameMode* GM, ARestaurantDome* Dome, const FCounterLayout& L, float ChipY)
+{
+	FKitchenCounter& K = Dome->Counter;
+	const ARestaurantCustomer* AC = K.Active.Get();
+	if (!AC) return;
+	const FRecipe& R = AbyssRecipes::Get(AC->Dish);
+	const float U = L.U;
+	const float W = Canvas->ClipX;
+
+	// what is on the plate vs what the ticket wants
+	TMap<int32, int32> Need, Have;
+	for (EIngredient G : R.Slots) Need.FindOrAdd((int32)G)++;
+	for (const FCPlateItem& Pi : K.Plate) { const EIngredient G = Pi.Item.AsIngredient(); if (G != EIngredient::Count) Have.FindOrAdd((int32)G)++; }
+	auto Missing = [&](EIngredient G) { return Have.FindRef((int32)G) < Need.FindRef((int32)G); };
+	auto SlotOf = [](EIngredient G) -> int32
+	{
+		switch (G)
+		{
+		case EIngredient::Rice: return 3; case EIngredient::Lemon: return 4; case EIngredient::Greens: return 5;
+		case EIngredient::Kelp: return 6; case EIngredient::Wasabi: return 7; case EIngredient::Sesame: return 8;
+		default: return -1;
+		}
+	};
+	// the side dishes still missing (not the main fish part)
+	EIngredient SideMissing = EIngredient::Count;
+	for (EIngredient G : R.Slots)
+		if (G != EIngredient::FishSlice && G != EIngredient::Steak && G != EIngredient::Stew && Missing(G)) { SideMissing = G; break; }
+	auto SlotC = [&](int32 S) { return L.SlotPos[S] + FVector2D(L.SlotSize * 0.5f, L.SlotSize * 0.45f); };
+	const FVector2D BoardC = L.Board.GetCenter();
+	const FVector2D Mouth = L.Pot + FVector2D(0.f, -L.PotR * 0.18f);
+
+	// the steps of this dish and where we are
+	TArray<FString> Steps;
+	int32 Cur = 0;
+	enum class EAct { None, Drag, Click, Cut, Wait } Act = EAct::None;
+	FVector2D Src = FVector2D::ZeroVector, Dst = FVector2D::ZeroVector;
+	FCItem Ghost;
+	FString Say;
+	auto DragFrom = [&](int32 Slot, const FVector2D& To, const TCHAR* Msg)
+	{
+		Act = EAct::Drag; Src = SlotC(Slot); Dst = To; Ghost = FKitchenCounter::BarItem(Slot); Say = Msg;
+		if (Ghost.Kind == ECItem::Fillet) Ghost.bPrime = false;
+	};
+	auto CutNext = [&]()
+	{
+		Act = EAct::Cut; Say = TEXT("Press on a gold line and pull the knife straight down");
+		const float BW = L.Board.Max.X - L.Board.Min.X;
+		for (int32 t = 0; t < K.NumCuts; ++t)
+		{
+			bool bUsed = false;
+			for (float C : K.Cuts) if (FMath::Abs(C - K.CutTargets[t]) < K.CutGap() * 0.45f) bUsed = true;
+			if (!bUsed) { Src = FVector2D(L.Board.Min.X + BW * K.CutTargets[t], L.Board.Min.Y + 6.f * U); Dst = FVector2D(Src.X, L.Board.Max.Y - 6.f * U); return; }
+		}
+	};
+	auto SideStep = [&]()
+	{
+		const int32 S = SlotOf(SideMissing);
+		if (S >= 0) DragFrom(S, L.Plate, TEXT("Add what the ticket shows to the plate"));
+	};
+	auto Bell = [&]() { Act = EAct::Click; Dst = L.Bell; Say = TEXT("Ring the bell to serve!"); };
+
+	if (R.bStew)
+	{
+		Steps = { TEXT("Kelp into the pot"), TEXT("Fillet to the board"), TEXT("Slice it"), TEXT("Fish into the pot"), TEXT("Greens into the pot"), TEXT("Ladle to the plate"), TEXT("Sesame on top"), TEXT("Ring the bell") };
+		const FCPot& Po = K.Pot;
+		if (Missing(EIngredient::Stew))
+		{
+			if (!Po.Has(ECItem::Kelp)) { Cur = 0; DragFrom(6, Mouth, TEXT("Kelp goes in first: it makes the stock")); }
+			else if (!Po.Has(ECItem::Sashimi))
+			{
+				if (K.Board.Kind == ECItem::Sashimi)
+				{
+					Cur = 3; Act = EAct::Drag; Src = BoardC; Dst = Mouth; Ghost = K.Board;
+					Say = Po.T < FCPot::FishAt - 0.6f ? TEXT("Wait for the marker to reach the fish icon, then drop it in") : TEXT("Now! Drag the fish into the pot");
+					if (Po.T < FCPot::FishAt - 0.6f) Act = EAct::Wait;
+				}
+				else if (K.Board.Kind == ECItem::Fillet) { Cur = 2; CutNext(); }
+				else { Cur = 1; DragFrom(0, BoardC, TEXT("Put a yellowtail fillet on the board")); }
+			}
+			else if (!Po.Has(ECItem::Greens))
+			{
+				Cur = 4; DragFrom(5, Mouth, Po.T < FCPot::GreensAt - 0.6f ? TEXT("Greens go in when the marker reaches them") : TEXT("Now! The greens go in"));
+				if (Po.T < FCPot::GreensAt - 0.6f) Act = EAct::Wait;
+			}
+			else if (Po.T >= FCPot::ReadyAt - 0.8f) { Cur = 5; Act = EAct::Drag; Src = Mouth; Dst = L.Plate; Ghost.Kind = ECItem::Stew; Say = TEXT("Ready! Drag a ladle onto the plate"); }
+			else { Cur = 5; Act = EAct::Wait; Dst = Mouth; Say = TEXT("Let it simmer - watch the broth turn golden"); }
+		}
+		else if (SideMissing != EIngredient::Count) { Cur = 6; SideStep(); }
+		else { Cur = 7; Bell(); }
+	}
+	else if (R.bCook)
+	{
+		Steps = { TEXT("Fillet to the board"), TEXT("Cut a steak"), TEXT("Into the pan"), TEXT("Sear on HIGH, flip"), TEXT("Finish on LOW"), TEXT("Onto the plate"), TEXT("Add the sides"), TEXT("Ring the bell") };
+		const FCPan& P = K.Pans[0];
+		if (Missing(EIngredient::Steak))
+		{
+			if (P.Busy())
+			{
+				if (!P.bFlipped && P.Done < 0.3f && K.Heat[0] < 2 && P.Sear < 0.9f) { Cur = 3; Act = EAct::Click; Dst = L.Knob[0]; Say = TEXT("Click the knob until it says HIGH to sear"); }
+				else if (!P.bFlipped && P.Done > 0.3f) { Cur = 3; Act = EAct::Click; Dst = L.Pan[0]; Say = TEXT("Click the steak to flip it"); }
+				else if (P.bFlipped && K.Heat[0] == 2) { Cur = 4; Act = EAct::Click; Dst = L.Knob[0]; Say = TEXT("Turn the heat down: click the knob to LOW"); }
+				else if (P.Done > 0.78f) { Cur = 5; Act = EAct::Drag; Src = L.Pan[0]; Dst = L.Plate; Ghost = P.Item; Ghost.Kind = ECItem::Cooked; Ghost.bBurnt = P.Done >= 1.f; Say = TEXT("In the green zone - drag it onto the plate"); }
+				else { Cur = P.bFlipped ? 4 : 3; Act = EAct::Wait; Dst = L.Pan[0]; Say = TEXT("Let it cook - watch the bar above the pan"); }
+			}
+			else if (K.Board.Kind == ECItem::Steak) { Cur = 2; Act = EAct::Drag; Src = BoardC; Dst = L.Pan[0]; Ghost = K.Board; Say = TEXT("Drag the steak into the pan"); }
+			else if (K.Board.Kind == ECItem::Fillet) { Cur = 1; CutNext(); }
+			else { Cur = 0; DragFrom(FMath::Clamp(R.Fish, 0, 2), BoardC, TEXT("Put the fillet on the board")); }
+		}
+		else if (SideMissing != EIngredient::Count) { Cur = 6; SideStep(); }
+		else { Cur = 7; Bell(); }
+	}
+	else if (R.Fish >= 0)
+	{
+		Steps = { TEXT("Fillet to the board"), TEXT("Slice it"), TEXT("Slices to the plate"), TEXT("Rice and wasabi"), TEXT("Ring the bell") };
+		if (Missing(EIngredient::FishSlice))
+		{
+			if (K.Board.Kind == ECItem::Sashimi) { Cur = 2; Act = EAct::Drag; Src = BoardC; Dst = L.Plate; Ghost = K.Board; Say = TEXT("Drag the slices onto the plate"); }
+			else if (K.Board.Kind == ECItem::Fillet) { Cur = 1; CutNext(); }
+			else { Cur = 0; DragFrom(FMath::Clamp(R.Fish, 0, 2), BoardC, TEXT("Put the fillet on the board")); }
+		}
+		else if (SideMissing != EIngredient::Count) { Cur = 3; SideStep(); }
+		else { Cur = 4; Bell(); }
+	}
+	else
+	{
+		Steps = { TEXT("Kelp on the plate"), TEXT("Sesame on top"), TEXT("Ring the bell") };
+		if (Missing(EIngredient::Kelp)) { Cur = 0; DragFrom(6, L.Plate, TEXT("Drag kelp onto the plate")); }
+		else if (SideMissing != EIngredient::Count) { Cur = 1; SideStep(); }
+		else { Cur = 2; Bell(); }
+	}
+
+	// --- the chips: a vertical checklist on the right, clear of the tickets and of the gauges over the stove
+	{
+		const float CH = 38.f * U, Gap = 8.f * U, Px = 18.f;
+		float CW = 0.f;
+		for (const FString& St : Steps) CW = FMath::Max(CW, TextW(St, Px) + 66.f * U);
+		CW = FMath::Max(CW, 220.f * U);
+		const float X = W - CW - 18.f * U;
+		const float Y0 = L.CloseBtn.Y + L.CloseSize.Y + 14.f * U;
+		const float Pu = 0.5f + 0.5f * FMath::Sin(Time * 5.f);
+		const float TotH = Steps.Num() * (CH + Gap) - Gap;
+		Panel(X - 10.f * U, Y0 - 40.f * U, CW + 20.f * U, TotH + 50.f * U, FLinearColor(0.03f, 0.05f, 0.12f, 0.78f));
+		Border(X - 10.f * U, Y0 - 40.f * U, CW + 20.f * U, TotH + 50.f * U, FLinearColor(0.95f, 0.74f, 0.32f, 0.8f), 2.f);
+		Text(R.Name, X + CW * 0.5f, Y0 - 34.f * U, 17.f, FLinearColor(1.f, 0.85f, 0.45f), true);
+		for (int32 i = 0; i < Steps.Num(); ++i)
+		{
+			const float Y = Y0 + i * (CH + Gap);
+			const bool bDone = i < Cur, bNow = i == Cur;
+			const FLinearColor Bg = bNow ? FLinearColor(0.98f, 0.78f, 0.3f, 1.f) : bDone ? FLinearColor(0.2f, 0.45f, 0.25f, 0.95f) : FLinearColor(0.96f, 0.9f, 0.76f, 0.85f);
+			const float Nudge = bNow ? -8.f * U : 0.f;
+			if (bNow) Panel(X - 3.f * U + Nudge, Y - 3.f * U, CW + 6.f * U, CH + 6.f * U, FLinearColor(1.f, 0.9f, 0.5f, 0.35f + 0.35f * Pu));
+			Panel(X + Nudge, Y, CW, CH, Bg);
+			Border(X + Nudge, Y, CW, CH, bNow ? FLinearColor(0.5f, 0.28f, 0.05f) : FLinearColor(0.6f, 0.45f, 0.2f, 0.8f), bNow ? 2.f : 1.f);
+			const FVector2D NC(X + Nudge + 21.f * U, Y + CH * 0.5f);
+			Disc(NC.X, NC.Y, 14.f * U, bDone ? FLinearColor(0.35f, 0.85f, 0.45f) : bNow ? FLinearColor(0.45f, 0.24f, 0.05f) : FLinearColor(0.55f, 0.45f, 0.3f), 18);
+			if (bDone)
+			{
+				Line(NC.X - 6.f * U, NC.Y, NC.X - 1.f * U, NC.Y + 5.f * U, FLinearColor::White, 3.f);
+				Line(NC.X - 1.f * U, NC.Y + 5.f * U, NC.X + 7.f * U, NC.Y - 5.f * U, FLinearColor::White, 3.f);
+			}
+			else Text(FString::FromInt(i + 1), NC.X, NC.Y - 11.f * U, 15.f, FLinearColor::White, true);
+			Text(Steps[i], X + Nudge + 42.f * U, Y + CH * 0.5f - 12.f * U, Px, bDone ? FLinearColor(0.85f, 1.f, 0.85f) : FLinearColor(0.28f, 0.16f, 0.05f));
+		}
+	}
+
+	// --- on the counter: what to do now
+	if (Act == EAct::None || K.SidePanel >= 0) return;
+	const bool bDemo = GM->IsTutorial() || GM->Day <= 2;
+	const bool bHolding = K.Drag.IsValid() || K.bCutting;
+	const float Pu = 0.5f + 0.5f * FMath::Sin(Time * 6.f);
+	const FLinearColor Hi(0.5f, 1.f, 0.55f, 1.f);
+	FVector2D LabelAt = Dst;
+	if (Act == EAct::Drag)
+	{
+		// target ring
+		Circle(Dst.X, Dst.Y, 46.f * U * (1.f + 0.12f * Pu), FLinearColor(Hi.R, Hi.G, Hi.B, 0.55f + 0.4f * Pu), 3.f, 36);
+		if (!bHolding)
+		{
+			Circle(Src.X, Src.Y, 52.f * U, FLinearColor(1.f, 0.85f, 0.4f, 0.5f + 0.4f * Pu), 3.f, 36);
+			// dotted path, curving up between the two
+			const FVector2D Mid = (Src + Dst) * 0.5f + FVector2D(0.f, -FMath::Min(160.f * U, FVector2D::Distance(Src, Dst) * 0.35f));
+			auto Bez = [&](float t) { return (1.f - t) * (1.f - t) * Src + 2.f * (1.f - t) * t * Mid + t * t * Dst; };
+			for (int32 d = 0; d < 18; ++d)
+			{
+				const float t = FMath::Frac(d / 18.f + Time * 0.35f);
+				const FVector2D Pd = Bez(t);
+				Disc(Pd.X, Pd.Y, 4.f * U, FLinearColor(1.f, 0.9f, 0.55f, 0.75f * FMath::Sin(t * PI)), 10);
+			}
+			if (bDemo && Ghost.IsValid())
+			{
+				// the ingredient itself glides along, like a hand showing it
+				const float Cy = FMath::Frac(Time / 2.f);
+				const float t = FMath::Clamp(Cy / 0.75f, 0.f, 1.f);
+				const float E = t * t * (3.f - 2.f * t);
+				const float Al = Cy < 0.08f ? Cy / 0.08f : Cy > 0.85f ? FMath::Max(0.f, 1.f - (Cy - 0.85f) / 0.15f) : 1.f;
+				const FVector2D G = Bez(E);
+				DrawCounterItem(Ghost, G + FVector2D(0.f, -6.f * U), 84.f * U, 0.75f * Al);
+				// a fingertip on it
+				Disc(G.X + 14.f * U, G.Y + 12.f * U, 11.f * U, FLinearColor(1.f, 1.f, 1.f, 0.55f * Al), 16);
+				Circle(G.X + 14.f * U, G.Y + 12.f * U, 11.f * U, FLinearColor(0.2f, 0.1f, 0.02f, 0.6f * Al), 2.f, 16);
+			}
+		}
+		LabelAt = Dst;
+	}
+	else if (Act == EAct::Cut)
+	{
+		// the line to cut glows; a ghost stroke runs down it
+		Line(Src.X, Src.Y, Dst.X, Dst.Y, FLinearColor(Hi.R, Hi.G, Hi.B, 0.5f + 0.5f * Pu), 4.f);
+		if (!bHolding)
+		{
+			const float Cy = FMath::Frac(Time / 1.4f);
+			const float Y = FMath::Lerp(Src.Y - 30.f * U, Dst.Y, FMath::Clamp(Cy / 0.7f, 0.f, 1.f));
+			Arrow(Src.X, Y, 26.f * U, FLinearColor(1.f, 0.95f, 0.6f, Cy < 0.8f ? 0.9f : 0.f));
+		}
+		LabelAt = FVector2D(Src.X, L.Board.Min.Y);
+	}
+	else if (Act == EAct::Click)
+	{
+		Circle(Dst.X, Dst.Y, 50.f * U * (1.f + 0.15f * Pu), FLinearColor(Hi.R, Hi.G, Hi.B, 0.6f + 0.4f * Pu), 4.f, 36);
+		Arrow(Dst.X, Dst.Y - 54.f * U - 14.f * U * Pu, 30.f * U, FLinearColor(1.f, 0.85f, 0.3f, 0.95f));
+		LabelAt = Dst - FVector2D(0.f, 90.f * U);
+	}
+	else if (Act == EAct::Wait)
+	{
+		if (!Dst.IsZero()) Circle(Dst.X, Dst.Y, 56.f * U, FLinearColor(1.f, 0.85f, 0.4f, 0.35f + 0.25f * Pu), 2.f, 36);
+		LabelAt = Dst.IsZero() ? Src : Dst;
+	}
+	// the instruction, in a speech pill by the spot
+	{
+		const float Px = 19.f;
+		const float TW = TextW(Say, Px) + 32.f * U;
+		const float LX = FMath::Clamp(LabelAt.X - TW * 0.5f, 8.f * U, W - TW - 8.f * U);
+		// over the stove the gauges sit above the pan and the pot: put the note underneath there
+		const bool bStove = FVector2D::Distance(LabelAt, L.Pan[0]) < L.PanR || FVector2D::Distance(LabelAt, Mouth) < L.PotR;
+		const float LY = bStove ? LabelAt.Y + 56.f * U : LabelAt.Y - (Act == EAct::Click ? 40.f : 104.f) * U;
+		Panel(LX, LY, TW, 38.f * U, FLinearColor(0.05f, 0.08f, 0.16f, 0.92f));
+		Border(LX, LY, TW, 38.f * U, FLinearColor(1.f, 0.8f, 0.35f, 0.7f + 0.3f * Pu), 2.f);
+		Text(Say, LX + TW * 0.5f, LY + 5.f * U, Px, FLinearColor(1.f, 0.95f, 0.8f), true);
 	}
 }

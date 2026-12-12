@@ -418,6 +418,7 @@ bool FKitchenCounter::AddToPot(const FCItem& I, const FVector2D& P)
 	}
 	if (!Pot.Busy()) { Pot.T = 0.f; Pot.Boil = 0.f; }
 	Pot.Added.Add(I.Kind);
+	Pot.AddedT.Add(Pot.T);
 	PotSplash = 1.f;
 	Emit(P, 12, FLinearColor(0.75f, 0.9f, 1.f), 210.f, 4.f, 1.5f);
 	AbyssSfx::Play(Ctx, I.Kind != Want ? TEXT("Error") : TEXT("Plop"));
